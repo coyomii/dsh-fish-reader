@@ -135,6 +135,16 @@
   - 两者都是 leveldb 二进制，运行期间被锁定，不能直接阅读或手工编辑；备份需先退出 DSH 再整目录复制。
   - 卸载插件不会删除这些数据；清理站点数据或删除用户数据目录才会丢失。浏览器版 Web GUI 属于不同 origin，与桌面窗口各存一份、互不同步。
 
+### 书库备份
+
+- 格式：ZIP。`library.json` 清单 + `books/<id>.txt`（UTF-8 正文）；`buildZip()` 写标准 stored/deflate-raw 条目（`CompressionStream('deflate-raw')`，不可用或压不小则 stored），带 CRC32 与未压缩大小，无 data descriptor，普通解压工具可读。
+- 清单 v1：`format: dsh-fish-reader/backup`、`version: 1`、`generator`、`exportedAt`、`count`、`totalChars`、`books[]`（id、alias、sourceName、encoding、encodingKind、format、chapterCount、uncertain、charCount、bytes、importedAt、entry）、`progress`、`last`。导入时 `parseBackupManifest()` 校验格式、版本、重复 id、entry 是否存在、charCount 是否合法。
+- 导出：逐本 `idbGet` → 编码 → 压缩 → CRC；再写清单、拼 ZIP、`Blob` 下载 `dsh-fish-reader-backup-YYYYMMDD-HHmm.zip`。任意一本读取失败就整体中止并提示，不生成半份备份。界面预估大小 = `ΣcharCount × 1.5 B`；估算超过 200 MB 先确认。
+- 导入：整包读入（上限 400 MB）→ `parseZipEntries` → 清单校验 → `planRestore()` 预检 → 确认 → 逐本解压并校验 CRC 与 charCount、写 IndexedDB、补进度；逐本失败会记录在结果弹窗，不影响其他书。
+- 冲突：同 id 且指纹（sourceName + charCount + format）一致则跳过；同 id 但内容不一致时分配新 id；不同 id 但指纹一致视为同一本，只在目标没有进度时补进度；书名冲突用 `uniqueAlias` 加 ` (2)`。
+- 进度只在新增书或目标无进度时写入，cursor 按正文长度截断；`last` 只在当前为空时恢复。
+- 内存：导出逐本处理但最终 Blob 在内存；导入整包 + 单本正文。超大库由 200 MB 提示和 400 MB 上限约束，不做流式。
+
 ## 3. 桌面端实测（DSH Desktop，旧版独立行阶段）
 
 > 本节记录的是“阅读栏作为 composer.dock 独立一行”时期的桌面实测。之后已改为输入框占位覆盖；新布局按用户要求没有再操作桌面复测，代码与单元测试状态见第 4、5 节。

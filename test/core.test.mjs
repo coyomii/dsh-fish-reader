@@ -306,3 +306,202 @@ test('PLUGIN_VERSION matches package.json', () => {
   const escaped = packageJson.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   assert.match(source, new RegExp("var PLUGIN_VERSION = '" + escaped + "'"))
 })
+
+test('crc32 matches known vectors', () => {
+  assert.equal(core.crc32(new TextEncoder().encode('123456789')), 0xCBF43926)
+  assert.equal(core.crc32(new Uint8Array(0)), 0)
+})
+
+test('backup ZIP round-trips through the existing reader', async () => {
+  const encoder = new TextEncoder()
+  const entries = [
+    { name: 'library.json', data: encoder.encode('{"format":"dsh-fish-reader/backup"}') },
+    { name: 'books/a.txt', data: encoder.encode('中文正文'.repeat(200)) },
+  ]
+  for (const compress of [false, true]) {
+    const zip = await core.buildZip(entries, { compress })
+    const parsed = core.parseZipEntries(zip)
+    assert.equal(parsed.length, 2)
+    const manifest = new TextDecoder().decode(await core.readZipEntry(zip, parsed[0]))
+    assert.match(manifest, /dsh-fish-reader\/backup/)
+    const body = new TextDecoder().decode(await core.readZipEntry(zip, parsed[1]))
+    assert.equal(body, '中文正文'.repeat(200))
+    assert.equal(parsed[1].crc32, core.crc32(entries[1].data))
+  }
+})
+
+function createFakeEnv() {
+  const idb = {
+    _data: new Map(),
+    _created: new Set(),
+    open(name) {
+      const request = {}
+      setTimeout(() => {
+        const data = idb._data.get(name) || new Map()
+        idb._data.set(name, data)
+        const db = {
+          objectStoreNames: { contains: () => idb._created.has(name) },
+          createObjectStore: () => { idb._created.add(name) },
+          close() {},
+          transaction() {
+            const tx = {}
+            const objectStore = {
+              put(record) { data.set(record.id, record) },
+              get(id) {
+                const req = {}
+                setTimeout(() => { req.result = data.get(id); if (req.onsuccess) req.onsuccess() }, 0)
+                return req
+              },
+              delete(id) { data.delete(id) },
+              count() {
+                const req = {}
+                setTimeout(() => { req.result = data.size; if (req.onsuccess) req.onsuccess() }, 0)
+                return req
+              },
+              getAll() {
+                const req = {}
+                setTimeout(() => { req.result = [...data.values()]; if (req.onsuccess) req.onsuccess() }, 0)
+                return req
+              },
+            }
+            tx.objectStore = () => objectStore
+            setTimeout(() => { if (tx.oncomplete) tx.oncomplete() }, 0)
+            return tx
+          },
+        }
+        request.result = db
+        request.transaction = { abort() {} }
+        if (!idb._created.has(name) && request.onupgradeneeded) request.onupgradeneeded()
+        if (request.onsuccess) request.onsuccess()
+      }, 0)
+      return request
+    },
+  }
+  const ls = new Map()
+  const captures = { blobs: [] }
+  return {
+    idb,
+    ls,
+    captures,
+    windowObject: {
+      localStorage: {
+        getItem: key => (ls.has(key) ? ls.get(key) : null),
+        setItem: (key, value) => { ls.set(key, String(value)) },
+        removeItem: key => { ls.delete(key) },
+      },
+      indexedDB: idb,
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: id => clearTimeout(id),
+      crypto: { randomUUID: () => 'id-' + Math.random().toString(36).slice(2) },
+    },
+    document: {
+      body: { appendChild() {} },
+      createElement: () => ({ style: {}, click() {}, remove() {} }),
+    },
+  }
+}
+
+test('library export and restore round-trip through the store', async () => {
+  const originalWindow = globalThis.window
+  const originalDocument = globalThis.document
+  const originalCreate = URL.createObjectURL
+  const originalRevoke = URL.revokeObjectURL
+  try {
+    const text = '第一章 测试\n这是正文。\n'
+    const meta = {
+      id: 'book-1',
+      alias: '书A',
+      sourceName: 'a.txt',
+      encoding: 'UTF-8',
+      encodingKind: 'utf-8',
+      format: 'txt',
+      chapterCount: 0,
+      uncertain: false,
+      charCount: text.length,
+      bytes: 100,
+      importedAt: '2026-12-01T00:00:00.000Z',
+    }
+    const env = createFakeEnv()
+    env.ls.set('dsh-fish-reader/library', JSON.stringify([meta]))
+    env.ls.set('dsh-fish-reader/progress', JSON.stringify({ 'book-1': { cursor: 2, history: [], percent: 10, updatedAt: 1 } }))
+    env.ls.set('dsh-fish-reader/last', JSON.stringify('book-1'))
+    env.idb._data.set('dsh-fish-reader', new Map([['book-1', { ...meta, text }]]))
+    globalThis.window = env.windowObject
+    globalThis.document = env.document
+    URL.createObjectURL = blob => { env.captures.blobs.push(blob); return 'blob:fake' }
+    URL.revokeObjectURL = () => {}
+
+    const store = plugin.__createStore(key => key)
+    await store.init()
+    const exported = await store.exportLibrary()
+    assert.equal(exported.ok, true)
+    assert.equal(env.captures.blobs.length, 1)
+    const zip = env.captures.blobs[0]
+    assert.ok(zip.size > 0)
+
+    const env2 = createFakeEnv()
+    globalThis.window = env2.windowObject
+    globalThis.document = env2.document
+    URL.createObjectURL = blob => { env2.captures.blobs.push(blob); return 'blob:fake' }
+    const store2 = plugin.__createStore(key => key)
+    await store2.init()
+    const prepared = await store2.prepareRestore({
+      name: 'backup.zip',
+      size: zip.size,
+      arrayBuffer: () => zip.arrayBuffer(),
+    })
+    assert.equal(prepared.ok, true, prepared.message)
+    assert.equal(prepared.prepared.plan.counts.add, 1)
+    assert.equal(prepared.prepared.plan.counts.progress, 1)
+    const applied = await store2.applyRestore(prepared.prepared)
+    assert.equal(applied.ok, true)
+    assert.equal(applied.added, 1)
+    const books = store2.getSnapshot().books
+    assert.equal(books.length, 1)
+    assert.equal(books[0].alias, '书A')
+    await store2.openBook(books[0].id)
+    assert.equal(store2.getSnapshot().active.text, text)
+    const progress = JSON.parse(env2.ls.get('dsh-fish-reader/progress'))
+    assert.equal(progress[books[0].id].cursor, 2)
+  } finally {
+    globalThis.window = originalWindow
+    globalThis.document = originalDocument
+    URL.createObjectURL = originalCreate
+    URL.revokeObjectURL = originalRevoke
+  }
+})
+test('backup manifest validates and restore plans resolve conflicts', () => {
+  const manifest = {
+    format: 'dsh-fish-reader/backup',
+    version: 1,
+    books: [{ id: 'a', alias: 'A', sourceName: 'a.txt', charCount: 10, entry: 'books/a.txt' }],
+    progress: { a: { cursor: 5, percent: 50, history: [0] } },
+    last: 'a',
+  }
+  const parsed = core.parseBackupManifest(manifest, ['books/a.txt'])
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.manifest.books.length, 1)
+  assert.equal(core.parseBackupManifest({ ...manifest, version: 2 }, ['books/a.txt']).errorCode, 'version')
+  assert.equal(core.parseBackupManifest({ ...manifest, format: 'x' }, ['books/a.txt']).errorCode, 'format')
+  assert.equal(core.parseBackupManifest({ ...manifest, books: [{ ...manifest.books[0], entry: 'books/missing.txt' }] }, ['books/a.txt']).errorCode, 'entry')
+
+  const fresh = core.planRestore(parsed.manifest, [], {})
+  assert.equal(fresh.counts.add, 1)
+  assert.equal(fresh.plans[0].id, 'a')
+  assert.equal(fresh.plans[0].mergeProgress, true)
+
+  const existingSame = [{ id: 'a', alias: 'A', sourceName: 'a.txt', charCount: 10, format: 'txt' }]
+  assert.equal(core.planRestore(parsed.manifest, existingSame, {}).counts.skip, 1)
+
+  const otherId = [{ id: 'b', alias: 'B', sourceName: 'a.txt', charCount: 10, format: 'txt' }]
+  const adopted = core.planRestore(parsed.manifest, otherId, {})
+  assert.equal(adopted.counts.adopt, 1)
+  assert.equal(adopted.plans[0].mergeProgress, true)
+  const adoptedWithProgress = core.planRestore(parsed.manifest, otherId, { b: { cursor: 1 } })
+  assert.equal(adoptedWithProgress.plans[0].mergeProgress, false)
+
+  const aliasTaken = [{ id: 'c', alias: 'A', sourceName: 'c.txt', charCount: 3, format: 'txt' }]
+  const added = core.planRestore(parsed.manifest, aliasTaken, {})
+  assert.equal(added.counts.add, 1)
+  assert.equal(added.plans[0].alias, 'A (2)')
+})

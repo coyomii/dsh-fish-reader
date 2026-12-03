@@ -31,6 +31,25 @@
   var UNDO_WINDOW_MS = 5000;
   var UNDO_MAX_CHARS = 8 * 1024 * 1024;
   var SEARCH_TIMEOUT_MS = 1500;
+  var RESTORE_MAX_BYTES = 400 * 1024 * 1024;
+
+  function formatBytes(bytes) {
+    var value = Number(bytes) || 0;
+    if (value < 1024) return value + ' B';
+    if (value < 1024 * 1024) return (value / 1024).toFixed(1) + ' KB';
+    return (value / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function backupStamp(date) {
+    var d = date instanceof Date ? date : new Date();
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+    return String(d.getFullYear()) + pad(d.getMonth() + 1) + pad(d.getDate())
+      + '-' + pad(d.getHours()) + pad(d.getMinutes());
+  }
+
+  function safeZipName(id) {
+    return String(id || 'book').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'book';
+  }
 
   var DEFAULT_SETTINGS = {
     pageSize: 50,
@@ -782,6 +801,7 @@
         if (view.getUint32(cursor, true) !== 0x02014b50) throw new Error('EPUB 目录损坏');
         var flags = view.getUint16(cursor + 8, true);
         var method = view.getUint16(cursor + 10, true);
+        var crc = view.getUint32(cursor + 16, true);
         var compressedSize = view.getUint32(cursor + 20, true);
         var uncompressedSize = view.getUint32(cursor + 24, true);
         var nameLength = view.getUint16(cursor + 28, true);
@@ -796,6 +816,7 @@
         entries.push({
           name: name,
           method: method,
+          crc32: crc,
           compressedSize: compressedSize,
           uncompressedSize: uncompressedSize,
           localOffset: localOffset,
@@ -825,6 +846,139 @@
       if (typeof DecompressionStream !== 'function') throw new Error('当前环境不支持解压 EPUB');
       var stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
       return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+
+    // -------------------------------------------------------------------------
+    // Library backup ZIP writer.  Standard stored/deflate entries with known
+    // sizes (no data descriptors), so both DSH and normal unzip tools read it.
+    // -------------------------------------------------------------------------
+
+    var CRC_TABLE = null;
+
+    function crc32(input) {
+      var data = input instanceof Uint8Array ? input : new Uint8Array(input || []);
+      if (!CRC_TABLE) {
+        CRC_TABLE = new Uint32Array(256);
+        for (var n = 0; n < 256; n++) {
+          var c = n;
+          for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+          CRC_TABLE[n] = c >>> 0;
+        }
+      }
+      var value = 0xFFFFFFFF;
+      for (var i = 0; i < data.length; i++) {
+        value = CRC_TABLE[(value ^ data[i]) & 0xFF] ^ (value >>> 8);
+      }
+      return (value ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    function concatBytes(chunks) {
+      var total = 0;
+      for (var i = 0; i < chunks.length; i++) total += chunks[i].length;
+      var out = new Uint8Array(total);
+      var offset = 0;
+      for (var j = 0; j < chunks.length; j++) {
+        out.set(chunks[j], offset);
+        offset += chunks[j].length;
+      }
+      return out;
+    }
+
+    async function deflateBytes(input) {
+      if (typeof CompressionStream !== 'function') return null;
+      try {
+        var stream = new Blob([input]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+      } catch (error) {
+        return null;
+      }
+    }
+
+    async function buildZip(entries, options) {
+      var opts = options || {};
+      var compress = opts.compress !== false;
+      var encoder = new TextEncoder();
+      var locals = [];
+      var central = [];
+      var offset = 0;
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        var nameBytes = encoder.encode(String(entry.name || 'entry'));
+        var data = entry.data instanceof Uint8Array ? entry.data : new Uint8Array(entry.data || []);
+        var crc = crc32(data);
+        var method = 0;
+        var payload = data;
+        if (compress) {
+          var compressed = await deflateBytes(data);
+          if (compressed && compressed.length < data.length) {
+            method = 8;
+            payload = compressed;
+          }
+        }
+        var local = new Uint8Array(30 + nameBytes.length + payload.length);
+        var lv = new DataView(local.buffer);
+        lv.setUint32(0, 0x04034b50, true);
+        lv.setUint16(4, 20, true);
+        lv.setUint16(6, 0x0800, true);
+        lv.setUint16(8, method, true);
+        lv.setUint16(10, 0, true);
+        lv.setUint16(12, 0x0021, true);
+        lv.setUint32(14, crc, true);
+        lv.setUint32(18, payload.length, true);
+        lv.setUint32(22, data.length, true);
+        lv.setUint16(26, nameBytes.length, true);
+        lv.setUint16(28, 0, true);
+        local.set(nameBytes, 30);
+        local.set(payload, 30 + nameBytes.length);
+        locals.push(local);
+        central.push({
+          nameBytes: nameBytes,
+          method: method,
+          crc: crc,
+          compressedSize: payload.length,
+          size: data.length,
+          offset: offset,
+        });
+        offset += local.length;
+      }
+      var cdParts = [];
+      var cdSize = 0;
+      for (var c = 0; c < central.length; c++) {
+        var item = central[c];
+        var cd = new Uint8Array(46 + item.nameBytes.length);
+        var cv = new DataView(cd.buffer);
+        cv.setUint32(0, 0x02014b50, true);
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(8, 0x0800, true);
+        cv.setUint16(10, item.method, true);
+        cv.setUint16(12, 0, true);
+        cv.setUint16(14, 0x0021, true);
+        cv.setUint32(16, item.crc, true);
+        cv.setUint32(20, item.compressedSize, true);
+        cv.setUint32(24, item.size, true);
+        cv.setUint16(28, item.nameBytes.length, true);
+        cv.setUint16(30, 0, true);
+        cv.setUint16(32, 0, true);
+        cv.setUint16(34, 0, true);
+        cv.setUint16(36, 0, true);
+        cv.setUint32(38, 0, true);
+        cv.setUint32(42, item.offset, true);
+        cd.set(item.nameBytes, 46);
+        cdParts.push(cd);
+        cdSize += cd.length;
+      }
+      var eocd = new Uint8Array(22);
+      var ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(4, 0, true);
+      ev.setUint16(6, 0, true);
+      ev.setUint16(8, central.length, true);
+      ev.setUint16(10, central.length, true);
+      ev.setUint32(12, cdSize, true);
+      ev.setUint32(16, offset, true);
+      ev.setUint16(20, 0, true);
+      return concatBytes(locals.concat(cdParts, [eocd]));
     }
 
     async function epubToText(input) {
@@ -899,6 +1053,160 @@
       return c;
     }
 
+    // -------------------------------------------------------------------------
+    // Library backup manifest (library.json inside the ZIP).
+    // -------------------------------------------------------------------------
+
+    function backupFingerprint(book) {
+      return String(book && book.sourceName || '').toLowerCase()
+        + '\u0000' + Number(book && book.charCount)
+        + '\u0000' + String(book && book.format || 'txt');
+    }
+
+    function parseBackupManifest(input, entryNames) {
+      var raw = input;
+      if (typeof raw === 'string') {
+        try { raw = JSON.parse(raw); } catch (error) { return { ok: false, errorCode: 'parse' }; }
+      }
+      if (!raw || typeof raw !== 'object') return { ok: false, errorCode: 'parse' };
+      if (raw.format !== 'dsh-fish-reader/backup') return { ok: false, errorCode: 'format' };
+      if (raw.version !== 1) {
+        return { ok: false, errorCode: Number(raw.version) > 1 ? 'version' : 'format' };
+      }
+      if (!Array.isArray(raw.books)) return { ok: false, errorCode: 'books' };
+      var known = new Set(Array.isArray(entryNames) ? entryNames : []);
+      var seen = new Set();
+      var books = [];
+      for (var i = 0; i < raw.books.length; i++) {
+        var item = raw.books[i];
+        if (!item || typeof item !== 'object') return { ok: false, errorCode: 'book', index: i };
+        if (typeof item.id !== 'string' || !item.id || seen.has(item.id)) {
+          return { ok: false, errorCode: 'book', index: i };
+        }
+        seen.add(item.id);
+        if (typeof item.entry !== 'string' || !item.entry || (known.size && !known.has(item.entry))) {
+          return { ok: false, errorCode: 'entry', index: i, name: item.id };
+        }
+        var charCount = Number(item.charCount);
+        if (!Number.isFinite(charCount) || charCount < 0) return { ok: false, errorCode: 'book', index: i };
+        books.push({
+          id: item.id,
+          alias: (typeof item.alias === 'string' && item.alias.trim() ? item.alias.trim() : '未命名').slice(0, 80),
+          sourceName: typeof item.sourceName === 'string' ? item.sourceName : '',
+          encoding: typeof item.encoding === 'string' ? item.encoding : 'UTF-8',
+          encodingKind: typeof item.encodingKind === 'string' ? item.encodingKind : '',
+          format: typeof item.format === 'string' ? item.format : 'txt',
+          chapterCount: Number.isFinite(Number(item.chapterCount)) ? Number(item.chapterCount) : 0,
+          uncertain: item.uncertain === true,
+          charCount: charCount,
+          bytes: Number.isFinite(Number(item.bytes)) ? Number(item.bytes) : 0,
+          importedAt: typeof item.importedAt === 'string' ? item.importedAt : new Date().toISOString(),
+          entry: item.entry,
+        });
+      }
+      var progress = {};
+      if (raw.progress && typeof raw.progress === 'object') {
+        Object.keys(raw.progress).forEach(function (id) {
+          var saved = raw.progress[id];
+          if (!saved || typeof saved !== 'object') return;
+          progress[id] = {
+            cursor: Number.isFinite(Number(saved.cursor)) ? Math.max(0, Math.trunc(Number(saved.cursor))) : 0,
+            history: Array.isArray(saved.history)
+              ? saved.history.filter(function (n) { return Number.isInteger(n) && n >= 0; }).slice(-200)
+              : [],
+            percent: Number.isFinite(Number(saved.percent)) ? Math.max(0, Math.min(100, Number(saved.percent))) : 0,
+            updatedAt: Number.isFinite(Number(saved.updatedAt)) ? Number(saved.updatedAt) : Date.now(),
+          };
+        });
+      }
+      var last = typeof raw.last === 'string' && seen.has(raw.last) ? raw.last : null;
+      return {
+        ok: true,
+        manifest: { books: books, progress: progress, last: last, count: books.length },
+      };
+    }
+
+    /**
+     * Decide what a restore would do without touching storage.  Books are
+     * matched by id first, then by source name + character count.
+     */
+    function planRestore(manifest, books, progressMap) {
+      var existing = Array.isArray(books) ? books : [];
+      var progress = progressMap && typeof progressMap === 'object' ? progressMap : {};
+      var byId = new Map();
+      var byFingerprint = new Map();
+      existing.forEach(function (book) {
+        byId.set(book.id, book);
+        byFingerprint.set(backupFingerprint(book), book);
+      });
+      var takenAlias = new Set(existing.map(function (book) { return book.alias; }));
+      function takeAlias(base) {
+        var name = String(base == null ? '' : base).trim() || '未命名';
+        if (!takenAlias.has(name)) { takenAlias.add(name); return name; }
+        var index = 2;
+        while (takenAlias.has(name + ' (' + index + ')')) index++;
+        var next = name + ' (' + index + ')';
+        takenAlias.add(next);
+        return next;
+      }
+      var plans = [];
+      var counts = { add: 0, skip: 0, adopt: 0, progress: 0 };
+      (manifest && manifest.books || []).forEach(function (item) {
+        var sameId = byId.get(item.id) || null;
+        if (sameId) {
+          if (backupFingerprint(sameId) === backupFingerprint(item)) {
+            plans.push({ action: 'skip', book: item, id: sameId.id, alias: sameId.alias, existing: sameId, progress: null, mergeProgress: false });
+            counts.skip += 1;
+            return;
+          }
+          // id collision with different content: keep both, the copy gets a new id.
+          var collisionProgress = (manifest.progress && manifest.progress[item.id]) || null;
+          plans.push({
+            action: 'add',
+            book: item,
+            id: null,
+            alias: takeAlias(item.alias),
+            existing: null,
+            progress: collisionProgress,
+            mergeProgress: !!collisionProgress,
+          });
+          counts.add += 1;
+          if (collisionProgress) counts.progress += 1;
+          return;
+        }
+        var sameContent = byFingerprint.get(backupFingerprint(item)) || null;
+        if (sameContent) {
+          var saved = (manifest.progress && manifest.progress[item.id]) || null;
+          var mergeProgress = !!saved && !progress[sameContent.id];
+          plans.push({
+            action: 'adopt',
+            book: item,
+            id: sameContent.id,
+            alias: sameContent.alias,
+            existing: sameContent,
+            progress: mergeProgress ? saved : null,
+            mergeProgress: mergeProgress,
+          });
+          counts.adopt += 1;
+          if (mergeProgress) counts.progress += 1;
+          return;
+        }
+        var savedProgress = (manifest.progress && manifest.progress[item.id]) || null;
+        plans.push({
+          action: 'add',
+          book: item,
+          id: item.id,
+          alias: takeAlias(item.alias),
+          existing: null,
+          progress: savedProgress,
+          mergeProgress: !!savedProgress,
+        });
+        counts.add += 1;
+        if (savedProgress) counts.progress += 1;
+      });
+      return { plans: plans, counts: counts };
+    }
+
     return {
       DEFAULT_SETTINGS: DEFAULT_SETTINGS,
       COMMON_SET: COMMON_SET,
@@ -938,6 +1246,11 @@
       stripExtension: stripExtension,
       uniqueAlias: uniqueAlias,
       clampCursor: clampCursor,
+      crc32: crc32,
+      buildZip: buildZip,
+      parseBackupManifest: parseBackupManifest,
+      planRestore: planRestore,
+      backupFingerprint: backupFingerprint,
     };
   })();
 
@@ -1046,6 +1359,21 @@
     'library.importSkipped': 'Skipped {count} duplicate(s).',
     'library.importSkippedRow': 'Already imported as “{alias}”; skipped.',
     'library.addAnyway': 'Add anyway',
+    'library.exportMissing': 'Could not read “{alias}” from local storage.',
+    'library.restoreTitle': 'Restore result',
+    'library.restoredAs': 'Restored as “{alias}”',
+    'library.restoreDoneCount': 'Restored {count} book(s).',
+    'library.restoreSkippedCount': 'Skipped {count} existing book(s).',
+    'library.restoreSkippedRow': 'Already in the library as “{alias}”',
+    'library.restoreConfirmTitle': 'Restore this library backup?',
+    'library.restoreConfirmMessage': 'This backup adds {add} book(s), skips {skip} existing book(s) and restores {progress} reading position(s). Existing books are not overwritten.',
+    'library.restoreNotBackup': 'This ZIP is not a DSH Fish Reader backup.',
+    'library.restoreVersion': 'This backup was created by a newer plugin version. Update the plugin first.',
+    'library.restoreInvalid': 'The backup file is damaged or invalid.',
+    'library.restoreTooBig': 'The backup file is larger than 400 MB.',
+    'library.restoreCorrupt': 'This book entry is damaged.',
+    'library.exportLargeTitle': 'Backup is large',
+    'library.exportLargeMessage': 'The estimated backup is about {size}. Exporting may use a lot of memory. Continue?',
     'library.importedAs': 'Imported as “{alias}” ({encoding})',
     'library.redecodedAs': 'Re-decoded as “{alias}” ({encoding})',
     'library.redecode': 'Re-decode',
@@ -1083,6 +1411,8 @@
     'notice.undo': 'Undo',
     'notice.restored': 'Restored “{alias}”.',
     'notice.restoredMany': 'Restored {count} book(s).',
+    'notice.exported': 'Exported {count} book(s) ({size}).',
+    'notice.restoreDone': 'Restored {count} book(s), skipped {skipped}, failed {failed}.',
     'library.cancel': 'Cancel',
     'library.save': 'Save',
     'library.original': 'Original',
@@ -1105,6 +1435,15 @@
     'settings.trim': 'Trim next segment',
     'settings.trimHint': 'Removes leading and trailing whitespace from displayed segments. It never skips text in the middle.',
     'settings.shortcuts': 'Shortcuts',
+    'settings.backup': 'Library backup',
+    'settings.exportLibrary': 'Export library',
+    'settings.exportSelected': 'Export selected ({count})',
+    'settings.importLibrary': 'Import library',
+    'settings.backupHint': 'ZIP backup with book text and reading progress. Settings are not included; the file stays on this device.',
+    'settings.backupEstimate': 'Estimated {size}',
+    'settings.exporting': 'Exporting {index}/{total}',
+    'settings.restoring': 'Restoring {index}/{total}',
+    'settings.restoringPreparing': 'Reading backup…',
     'settings.shortcutsText': 'Defaults: Alt+, / Alt+. / Alt+/ / Alt+F. Change them below.',
     'settings.shortcutPrev': 'Previous segment',
     'settings.shortcutNext': 'Next segment',
@@ -1186,6 +1525,21 @@
     'library.importSkipped': '跳过 {count} 本重复书籍。',
     'library.importSkippedRow': '已存在《{alias}》，已跳过。',
     'library.addAnyway': '仍然添加',
+    'library.exportMissing': '无法读取《{alias}》的本机副本。',
+    'library.restoreTitle': '恢复结果',
+    'library.restoredAs': '已恢复为《{alias}》',
+    'library.restoreDoneCount': '已恢复 {count} 本书。',
+    'library.restoreSkippedCount': '跳过 {count} 本已存在。',
+    'library.restoreSkippedRow': '已存在《{alias}》，跳过',
+    'library.restoreConfirmTitle': '恢复这个书库备份？',
+    'library.restoreConfirmMessage': '将新增 {add} 本书、跳过 {skip} 本已存在的书，并恢复 {progress} 条阅读进度。已存在的书不会被覆盖。',
+    'library.restoreNotBackup': '这个 ZIP 不是 DSH Fish Reader 的备份文件。',
+    'library.restoreVersion': '备份由更新版本的插件创建，请先升级插件。',
+    'library.restoreInvalid': '备份文件损坏或格式不正确。',
+    'library.restoreTooBig': '备份文件超过 400 MB，无法导入。',
+    'library.restoreCorrupt': '这本书的条目已损坏。',
+    'library.exportLargeTitle': '备份较大',
+    'library.exportLargeMessage': '预计备份约 {size}，导出时可能占用较多内存。继续？',
     'library.importedAs': '已导入为《{alias}》（{encoding}）',
     'library.redecodedAs': '已重新解码为《{alias}》（{encoding}）',
     'library.redecode': '重新解码',
@@ -1223,6 +1577,8 @@
     'notice.undo': '撤销',
     'notice.restored': '已恢复《{alias}》。',
     'notice.restoredMany': '已恢复 {count} 本书。',
+    'notice.exported': '已导出 {count} 本（{size}）。',
+    'notice.restoreDone': '已恢复 {count} 本，跳过 {skipped} 本，失败 {failed} 本。',
     'library.cancel': '取消',
     'library.save': '保存',
     'library.original': '原始文件',
@@ -1245,6 +1601,15 @@
     'settings.trim': '下一段去除首尾空白',
     'settings.trimHint': '只影响显示，不会跳过正文中间的文字。',
     'settings.shortcuts': '快捷键',
+    'settings.backup': '书库备份',
+    'settings.exportLibrary': '导出书库',
+    'settings.exportSelected': '导出选中（{count}）',
+    'settings.importLibrary': '导入书库',
+    'settings.backupHint': 'ZIP 备份，包含正文和阅读进度，不含设置；文件只在本机生成和读取。',
+    'settings.backupEstimate': '预计 {size}',
+    'settings.exporting': '正在导出 {index}/{total}',
+    'settings.restoring': '正在恢复 {index}/{total}',
+    'settings.restoringPreparing': '正在读取备份…',
     'settings.shortcutsText': '默认：Alt+, / Alt+. / Alt+/ / Alt+F，可在下方修改。',
     'settings.shortcutPrev': '上一段',
     'settings.shortcutNext': '下一段',
@@ -1669,6 +2034,9 @@
       error: null,
       importing: null,
       importReport: null,
+      exporting: null,
+      restoring: null,
+      restoreReport: null,
       shortcutCapture: null,
       shortcutError: null,
     };
@@ -2310,12 +2678,12 @@
     }
 
     function closeLibrary() {
-      set({ libraryOpen: false, shortcutCapture: null, shortcutError: null, importReport: null });
+      set({ libraryOpen: false, shortcutCapture: null, shortcutError: null, importReport: null, restoreReport: null });
       scheduleHide();
     }
 
     function dismissImportReport() {
-      set({ importReport: null });
+      set({ importReport: null, restoreReport: null });
     }
 
     function toggleLibrary() {
@@ -2605,6 +2973,269 @@
       }
     }
 
+    function savedProgressFor(saved, total) {
+      return {
+        cursor: core.clampCursor(Number(saved && saved.cursor) || 0, total),
+        history: (Array.isArray(saved && saved.history) ? saved.history : [])
+          .filter(function (n) { return Number.isInteger(n) && n >= 0 && n <= total; })
+          .slice(-200),
+        percent: Math.max(0, Math.min(100, Number(saved && saved.percent) || 0)),
+        updatedAt: Number(saved && saved.updatedAt) || Date.now(),
+      };
+    }
+
+    function downloadBlob(blob, filename) {
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(function () {
+        try { URL.revokeObjectURL(url); } catch (error) { /* ignore */ }
+      }, 2000);
+    }
+
+    function estimateBackupBytes(books) {
+      var chars = 0;
+      (books || []).forEach(function (book) { chars += Number(book.charCount) || 0; });
+      // Chinese text is ~3 bytes per character in UTF-8 and ~45% after deflate.
+      return Math.round(chars * 1.5);
+    }
+
+    async function exportLibrary(ids) {
+      if (state.exporting || state.restoring) return { ok: false, busy: true };
+      var wanted = Array.isArray(ids) && ids.length
+        ? state.books.filter(function (book) { return ids.indexOf(book.id) >= 0; })
+        : state.books.slice();
+      if (!wanted.length) return { ok: false, empty: true };
+      set({ exporting: { index: 0, total: wanted.length, percent: 0 }, error: null });
+      try {
+        var encoder = new TextEncoder();
+        var entries = [];
+        var manifestBooks = [];
+        var progress = {};
+        var included = new Set();
+        var totalChars = 0;
+        for (var i = 0; i < wanted.length; i++) {
+          var meta = wanted[i];
+          var record = await idbGet(meta.id);
+          if (!record || typeof record.text !== 'string') {
+            throw new Error(tr('library.exportMissing', { alias: meta.alias }));
+          }
+          var entryName = 'books/' + safeZipName(meta.id) + '.txt';
+          entries.push({ name: entryName, data: encoder.encode(record.text) });
+          totalChars += record.text.length;
+          manifestBooks.push({
+            id: meta.id,
+            alias: meta.alias,
+            sourceName: meta.sourceName || '',
+            encoding: meta.encoding || '',
+            encodingKind: meta.encodingKind || '',
+            format: meta.format || 'txt',
+            chapterCount: meta.chapterCount || 0,
+            uncertain: meta.uncertain === true,
+            charCount: record.text.length,
+            bytes: Number(meta.bytes) || 0,
+            importedAt: meta.importedAt || new Date().toISOString(),
+            entry: entryName,
+          });
+          if (progressMap[meta.id]) progress[meta.id] = progressMap[meta.id];
+          included.add(meta.id);
+          set({
+            exporting: {
+              index: i + 1,
+              total: wanted.length,
+              percent: Math.round(((i + 1) / wanted.length) * 100),
+            },
+          });
+        }
+        var manifest = {
+          format: 'dsh-fish-reader/backup',
+          version: 1,
+          generator: 'dsh-fish-reader@' + PLUGIN_VERSION,
+          exportedAt: new Date().toISOString(),
+          count: manifestBooks.length,
+          totalChars: totalChars,
+          books: manifestBooks,
+          progress: progress,
+          last: state.lastBookId && included.has(state.lastBookId) ? state.lastBookId : null,
+        };
+        entries.unshift({ name: 'library.json', data: encoder.encode(JSON.stringify(manifest)) });
+        var zip = await core.buildZip(entries);
+        var blob = new Blob([zip], { type: 'application/zip' });
+        var filename = 'dsh-fish-reader-backup-' + backupStamp() + '.zip';
+        downloadBlob(blob, filename);
+        set({ exporting: null });
+        flash(tr('notice.exported', { count: manifestBooks.length, size: formatBytes(blob.size) }), 'success');
+        return { ok: true, count: manifestBooks.length, bytes: blob.size, filename: filename };
+      } catch (error) {
+        var message = error && error.message ? error.message : String(error);
+        set({ exporting: null, error: message });
+        flash(message, 'error');
+        return { ok: false, message: message };
+      }
+    }
+
+    /**
+     * Read and validate a backup, then return a plan for the UI to confirm.
+     * Nothing is written until applyRestore().
+     */
+    async function prepareRestore(file) {
+      if (state.restoring || state.exporting) return { ok: false, busy: true };
+      if (!file || typeof file.size !== 'number') return { ok: false, message: tr('library.restoreInvalid') };
+      if (file.size > RESTORE_MAX_BYTES) return { ok: false, message: tr('library.restoreTooBig') };
+      set({ restoring: { phase: 'reading', percent: 0 }, error: null, restoreReport: null });
+      try {
+        var buffer = new Uint8Array(await file.arrayBuffer());
+        var entries = core.parseZipEntries(buffer);
+        var manifestEntry = null;
+        for (var i = 0; i < entries.length; i++) {
+          if (String(entries[i].name).toLowerCase() === 'library.json') {
+            manifestEntry = entries[i];
+            break;
+          }
+        }
+        if (!manifestEntry) throw new Error(tr('library.restoreNotBackup'));
+        var manifestBytes = await core.readZipEntry(buffer, manifestEntry);
+        var parsed = core.parseBackupManifest(
+          new TextDecoder().decode(manifestBytes),
+          entries.map(function (entry) { return entry.name; })
+        );
+        if (!parsed.ok) {
+          throw new Error(parsed.errorCode === 'version' ? tr('library.restoreVersion') : tr('library.restoreInvalid'));
+        }
+        var byName = {};
+        entries.forEach(function (entry) { byName[entry.name] = entry; });
+        var plan = core.planRestore(parsed.manifest, state.books, progressMap);
+        set({ restoring: null });
+        return {
+          ok: true,
+          prepared: {
+            bytes: buffer,
+            entries: byName,
+            manifest: parsed.manifest,
+            plan: plan,
+            size: file.size,
+            name: file.name,
+          },
+        };
+      } catch (error) {
+        var failure = error && error.message ? error.message : String(error);
+        set({ restoring: null, error: failure });
+        return { ok: false, message: failure };
+      }
+    }
+
+    async function applyRestore(prepared) {
+      if (!prepared || !prepared.manifest || !prepared.plan) return { ok: false };
+      if (state.restoring) return { ok: false, busy: true };
+      var steps = prepared.plan.plans;
+      var manifest = prepared.manifest;
+      var items = [];
+      var books = state.books.slice();
+      var added = 0;
+      var skipped = 0;
+      var failed = 0;
+      var progressCount = 0;
+      var idMap = {};
+      set({ restoring: { phase: 'writing', index: 0, total: steps.length, percent: 0 }, restoreReport: null, error: null });
+      for (var i = 0; i < steps.length; i++) {
+        var step = steps[i];
+        var label = step.book.alias || step.book.id;
+        try {
+          if (step.action === 'skip') {
+            skipped += 1;
+            items.push({ itemId: 'restore-' + i, ok: true, skipped: true, name: label, alias: step.alias });
+          } else if (step.action === 'adopt') {
+            if (step.mergeProgress && step.progress) {
+              progressMap[step.id] = savedProgressFor(step.progress, step.book.charCount);
+              progressCount += 1;
+            }
+            skipped += 1;
+            items.push({ itemId: 'restore-' + i, ok: true, skipped: true, name: label, alias: step.alias });
+          } else {
+            var entry = prepared.entries[step.book.entry];
+            if (!entry) throw new Error(tr('library.restoreCorrupt'));
+            var raw = await core.readZipEntry(prepared.bytes, entry);
+            if (entry.crc32 && core.crc32(raw) !== entry.crc32) throw new Error(tr('library.restoreCorrupt'));
+            var text = new TextDecoder().decode(raw);
+            if (text.length !== step.book.charCount) throw new Error(tr('library.restoreCorrupt'));
+            var id = step.id || newId();
+            var meta = {
+              id: id,
+              alias: step.alias,
+              sourceName: step.book.sourceName,
+              encoding: step.book.encoding,
+              encodingKind: step.book.encodingKind,
+              format: step.book.format,
+              chapterCount: step.book.chapterCount,
+              uncertain: step.book.uncertain,
+              charCount: text.length,
+              bytes: step.book.bytes,
+              importedAt: step.book.importedAt,
+            };
+            await idbPut(Object.assign({}, meta, { text: text }));
+            books.push(meta);
+            added += 1;
+            idMap[step.book.id] = id;
+            if (step.mergeProgress && step.progress) {
+              progressMap[id] = savedProgressFor(step.progress, text.length);
+              progressCount += 1;
+            }
+            items.push({ itemId: 'restore-' + i, ok: true, name: label, alias: step.alias });
+          }
+        } catch (error) {
+          failed += 1;
+          items.push({
+            itemId: 'restore-' + i,
+            ok: false,
+            name: label,
+            error: error && error.message ? error.message : String(error),
+          });
+        }
+        set({
+          restoring: {
+            phase: 'writing',
+            index: i + 1,
+            total: steps.length,
+            percent: Math.round(((i + 1) / steps.length) * 100),
+          },
+        });
+      }
+      saveLibrary(books);
+      writeJson(LS_PROGRESS, progressMap);
+      var lastId = null;
+      if (manifest.last) {
+        lastId = idMap[manifest.last] || null;
+        if (!lastId) {
+          var adopted = steps.filter(function (candidate) {
+            return candidate.book.id === manifest.last && candidate.action !== 'add';
+          })[0];
+          if (adopted) lastId = adopted.id;
+        }
+        if (lastId && !state.lastBookId) writeJson(LS_LAST, lastId);
+      }
+      set({
+        books: books,
+        restoring: null,
+        lastBookId: lastId && !state.lastBookId ? lastId : state.lastBookId,
+        restoreReport: {
+          reportId: 'restore-' + Date.now(),
+          mode: 'restore',
+          items: items,
+          imported: added,
+          skipped: skipped,
+          failed: failed,
+          progress: progressCount,
+        },
+      });
+      flash(tr('notice.restoreDone', { count: added, skipped: skipped, failed: failed }), failed ? 'warn' : 'success');
+      return { ok: failed === 0, added: added, skipped: skipped, failed: failed, progress: progressCount };
+    }
+
     function dispose() {
       disposed = true;
       clearHide();
@@ -2649,6 +3280,10 @@
       importFiles: importFiles,
       retryImportItem: retryImportItem,
       dismissImportReport: dismissImportReport,
+      exportLibrary: exportLibrary,
+      estimateBackupBytes: estimateBackupBytes,
+      prepareRestore: prepareRestore,
+      applyRestore: applyRestore,
       flash: flash,
     };
   }
@@ -4310,8 +4945,9 @@
       var choices = choiceState[0];
       var setChoices = choiceState[1];
       var cardRef = React.useRef(null);
-      var report = state.importReport;
+      var report = state.restoreReport || state.importReport;
       var reportId = report ? report.reportId : null;
+      var restoreMode = !!(report && report.mode === 'restore');
 
       React.useEffect(function () {
         if (!reportId) return undefined;
@@ -4338,10 +4974,15 @@
       var skippedCount = items.filter(function (item) { return item.skipped; }).length;
       var failedCount = items.filter(function (item) { return !item.ok && item.error; }).length;
       var summaryParts = [];
-      if (importedCount) summaryParts.push(t('library.importDone', { count: importedCount }));
-      if (skippedCount) summaryParts.push(t('library.importSkipped', { count: skippedCount }));
+      if (importedCount) {
+        summaryParts.push(t(restoreMode ? 'library.restoreDoneCount' : 'library.importDone', { count: importedCount }));
+      }
+      if (skippedCount) {
+        summaryParts.push(t(restoreMode ? 'library.restoreSkippedCount' : 'library.importSkipped', { count: skippedCount }));
+      }
       if (failedCount) summaryParts.push(t('library.importFailedCount', { count: failedCount }));
-      var summary = summaryParts.join(' ') || t('library.importDone', { count: 0 });
+      var summary = summaryParts.join(' ')
+        || t(restoreMode ? 'library.restoreDoneCount' : 'library.importDone', { count: 0 });
 
       function choiceFor(item) {
         if (Object.prototype.hasOwnProperty.call(choices, item.itemId)) return choices[item.itemId];
@@ -4363,12 +5004,16 @@
         if (busy) {
           status = h('span', { className: 'sr-report-state' }, t('library.importBusy', { percent: item.percent || 0 }));
         } else if (item.skipped) {
-          status = h('span', { className: 'sr-report-state' }, t('library.importSkippedRow', { alias: item.duplicateOf }));
+          status = h('span', { className: 'sr-report-state' }, restoreMode
+            ? t('library.restoreSkippedRow', { alias: item.alias })
+            : t('library.importSkippedRow', { alias: item.duplicateOf }));
         } else if (item.ok) {
-          status = h('span', { className: 'sr-report-state' }, t(item.redecoded ? 'library.redecodedAs' : 'library.importedAs', {
-            alias: item.alias,
-            encoding: item.encoding,
-          }));
+          status = h('span', { className: 'sr-report-state' }, restoreMode
+            ? t('library.restoredAs', { alias: item.alias })
+            : t(item.redecoded ? 'library.redecodedAs' : 'library.importedAs', {
+              alias: item.alias,
+              encoding: item.encoding,
+            }));
         }
         var value = choiceFor(item);
         return h('li', {
@@ -4425,7 +5070,8 @@
         },
           h('div', { className: 'sr-report-head' },
             h('div', { className: 'sr-report-head-main' },
-              h('h2', { className: 'sr-report-title', id: 'sr-report-title' }, t('library.importReportTitle')),
+              h('h2', { className: 'sr-report-title', id: 'sr-report-title' },
+                t(restoreMode ? 'library.restoreTitle' : 'library.importReportTitle')),
               h('span', { className: 'sr-report-sub' }, summary)),
             h('button', {
               type: 'button',
@@ -4436,7 +5082,8 @@
             }, h(CloseIcon))),
           h('ul', { className: 'sr-report-list' }, items.map(renderRow)),
           h('div', { className: 'sr-report-foot' },
-            h('span', { className: 'sr-report-foot-hint' }, t('library.importReportHint')),
+            h('span', { className: 'sr-report-foot-hint' },
+              t(restoreMode ? 'settings.backupHint' : 'library.importReportHint')),
             h('button', {
               type: 'button',
               className: 'sr-primary-btn',
@@ -4451,6 +5098,10 @@
       var state = useStore(store);
       var t = useT(locale);
       var fileRef = React.useRef(null);
+      var restoreFileRef = React.useRef(null);
+      var restorePrepState = React.useState(null);
+      var restorePrep = restorePrepState[0];
+      var setRestorePrep = restorePrepState[1];
       var tab = state.libraryTab || 'books';
       var selectingState = React.useState(false);
       var selecting = selectingState[0];
@@ -4486,6 +5137,39 @@
         var files = event.target.files;
         if (files && files.length) void store.importFiles(files);
         event.target.value = '';
+      }
+
+      var backupBusy = !!state.exporting || !!state.restoring || !!state.importing;
+
+      function requestExport(ids) {
+        var chosen = ids
+          ? state.books.filter(function (book) { return ids.indexOf(book.id) >= 0; })
+          : state.books;
+        if (!chosen.length) return;
+        var estimate = store.estimateBackupBytes(chosen);
+        if (estimate > 200 * 1024 * 1024) {
+          setConfirm({ kind: 'export', ids: ids || null, estimate: estimate });
+          setConfirmBusy(false);
+          return;
+        }
+        void store.exportLibrary(ids || null);
+      }
+
+      function chooseRestoreFile(event) {
+        var files = event.target.files;
+        var file = files && files[0];
+        event.target.value = '';
+        if (!file) return;
+        void (async function () {
+          var result = await store.prepareRestore(file);
+          if (!result || !result.ok) {
+            if (result && result.message) store.flash(result.message, 'error');
+            return;
+          }
+          setRestorePrep(result.prepared);
+          setConfirm({ kind: 'restore', prepared: result.prepared });
+          setConfirmBusy(false);
+        })();
       }
 
       function switchTab(next) {
@@ -4542,23 +5226,37 @@
 
       function closeConfirm() {
         if (confirmBusy) return;
+        if (confirm && confirm.kind === 'restore') setRestorePrep(null);
         setConfirm(null);
       }
 
       async function runConfirm() {
         if (!confirm || confirmBusy) return;
+        var pending = confirm;
         setConfirmBusy(true);
-        var result = confirm.kind === 'batch'
-          ? await store.deleteBooks(confirm.ids)
-          : await store.deleteBook(confirm.ids[0]);
+        if (pending.kind === 'restore' || pending.kind === 'export') {
+          // Close the dialog first so the settings progress row is visible.
+          setConfirm(null);
+          setConfirmBusy(false);
+          if (pending.kind === 'restore') {
+            setRestorePrep(null);
+            await store.applyRestore(pending.prepared);
+          } else {
+            await store.exportLibrary(pending.ids || null);
+          }
+          return;
+        }
+        var result = pending.kind === 'batch'
+          ? await store.deleteBooks(pending.ids)
+          : await store.deleteBook(pending.ids[0]);
         setConfirmBusy(false);
         setConfirm(null);
-        if (result.ok && confirm.kind === 'batch') exitSelecting();
+        if (result && result.ok && pending.kind === 'batch') exitSelecting();
       }
 
       function onDropFiles(event) {
         event.preventDefault();
-        if (state.importing || selecting) return;
+        if (state.importing || selecting || state.exporting || state.restoring) return;
         var files = event.dataTransfer && event.dataTransfer.files;
         if (files && files.length) void store.importFiles(files);
       }
@@ -4679,6 +5377,51 @@
             shortcutRow('search', 'settings.shortcutSearch')),
           state.shortcutError ? h('span', { className: 'sr-shortcut-error', role: 'alert' }, state.shortcutError) : null,
           h('span', { className: 'sr-field-hint' }, t('settings.shortcutHint'))),
+        h('div', { className: 'sr-field' },
+          h('div', { className: 'sr-field-head' },
+            h('span', { className: 'sr-field-label' }, t('settings.backup')),
+            state.books.length
+              ? h('span', { className: 'sr-field-hint' }, t('settings.backupEstimate', {
+                size: formatBytes(store.estimateBackupBytes(state.books)),
+              }))
+              : null),
+          h('div', { className: 'sr-field-row' },
+            h('button', {
+              type: 'button',
+              className: 'sr-ghost-btn',
+              disabled: !state.books.length || backupBusy,
+              onClick: function () { requestExport(null); },
+            }, t('settings.exportLibrary')),
+            selected.length
+              ? h('button', {
+                type: 'button',
+                className: 'sr-ghost-btn',
+                disabled: backupBusy,
+                onClick: function () { requestExport(selected.slice()); },
+              }, t('settings.exportSelected', { count: selected.length }))
+              : null,
+            h('button', {
+              type: 'button',
+              className: 'sr-ghost-btn',
+              disabled: backupBusy,
+              onClick: function () { if (restoreFileRef.current) restoreFileRef.current.click(); },
+            }, t('settings.importLibrary')),
+            h('input', {
+              ref: restoreFileRef,
+              type: 'file',
+              accept: '.zip,application/zip',
+              style: { display: 'none' },
+              onChange: chooseRestoreFile,
+            })),
+          h('span', { className: 'sr-field-hint' }, t('settings.backupHint')),
+          state.exporting ? h('div', { className: 'sr-import-status' },
+            h('span', null, t('settings.exporting', { index: state.exporting.index, total: state.exporting.total })),
+            h('div', { className: 'sr-progress' }, h('span', { style: { width: (state.exporting.percent || 0) + '%' } }))) : null,
+          state.restoring ? h('div', { className: 'sr-import-status' },
+            h('span', null, state.restoring.total
+              ? t('settings.restoring', { index: state.restoring.index || 0, total: state.restoring.total })
+              : t('settings.restoringPreparing')),
+            h('div', { className: 'sr-progress' }, h('span', { style: { width: (state.restoring.percent || 0) + '%' } }))) : null),
         h('p', { className: 'sr-note-line' }, t('settings.localOnly') + ' ' + t('settings.resetHint')),
         h('p', { className: 'sr-version-line' }, 'DSH Fish Reader v' + PLUGIN_VERSION));
 
@@ -4687,7 +5430,7 @@
           h('button', {
             type: 'button',
             className: 'sr-primary-btn',
-            disabled: !!importing || selecting,
+            disabled: !!importing || selecting || backupBusy,
             onClick: function () { if (fileRef.current) fileRef.current.click(); },
           }, h(BookIcon), t('library.import')),
           h('input', {
@@ -4788,21 +5531,36 @@
         : null;
 
       var confirmTitle = confirm
-        ? (confirm.kind === 'batch' ? t('library.batchDeleteTitle') : t('library.deleteTitle'))
+        ? (confirm.kind === 'restore'
+          ? t('library.restoreConfirmTitle')
+          : confirm.kind === 'export'
+            ? t('library.exportLargeTitle')
+            : confirm.kind === 'batch' ? t('library.batchDeleteTitle') : t('library.deleteTitle'))
         : '';
       var confirmMessage = confirm
-        ? (confirm.kind === 'batch'
-          ? t('library.batchDeleteMessage', { count: confirm.ids.length })
-          : t('library.deleteMessage', { alias: confirm.alias }))
+        ? (confirm.kind === 'restore'
+          ? t('library.restoreConfirmMessage', {
+            add: confirm.prepared.plan.counts.add,
+            skip: confirm.prepared.plan.counts.skip + confirm.prepared.plan.counts.adopt,
+            progress: confirm.prepared.plan.counts.progress,
+          })
+          : confirm.kind === 'export'
+            ? t('library.exportLargeMessage', { size: formatBytes(confirm.estimate) })
+            : confirm.kind === 'batch'
+              ? t('library.batchDeleteMessage', { count: confirm.ids.length })
+              : t('library.deleteMessage', { alias: confirm.alias }))
         : '';
       var confirmDialog = h(ConfirmDialog, {
         open: !!confirm,
         busy: confirmBusy,
         title: confirmTitle,
         message: confirmMessage,
-        confirmLabel: t('library.confirm'),
+        confirmLabel: confirm && confirm.kind === 'restore'
+          ? t('settings.importLibrary')
+          : confirm && confirm.kind === 'export' ? t('settings.exportLibrary') : t('library.confirm'),
         cancelLabel: t('library.cancel'),
-        busyLabel: t('library.deleting'),
+        busyLabel: confirm && (confirm.kind === 'restore' || confirm.kind === 'export')
+          ? t('library.loading') : t('library.deleting'),
         onConfirm: function () { void runConfirm(); },
         onCancel: closeConfirm,
       });
@@ -4862,7 +5620,7 @@
         };
       }, [state.libraryOpen, store]);
 
-      var reportOpen = !!state.importReport;
+      var reportOpen = !!state.importReport || !!state.restoreReport;
       if (!state.libraryOpen && !reportOpen) return null;
 
       return h(Fragment, null,
@@ -5058,6 +5816,7 @@
 
         // Test hook used by test/core.test.mjs.  It is inert in DSH.
         __core: core,
+        __createStore: createStore,
       };
     },
   });

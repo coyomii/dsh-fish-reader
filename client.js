@@ -15,6 +15,8 @@
 
   var MODULE_ID = 'dsh-fish-reader';
   var NS = 'fish-reader';
+  // Kept in sync with package.json by test/core.test.mjs.
+  var PLUGIN_VERSION = '1.3.0';
   var DB_NAME = 'dsh-fish-reader';
   var LS_SETTINGS = 'dsh-fish-reader/settings';
   var LS_LIBRARY = 'dsh-fish-reader/library';
@@ -25,6 +27,10 @@
   var LEGACY_LS_PREFIX = 'dsh-shadow-reader/';
   var CHUNK_BYTES = 1024 * 1024;
   var SAMPLE_BYTES = 256 * 1024;
+  // Undo window for deletions and the busiest search allowed on the main thread.
+  var UNDO_WINDOW_MS = 5000;
+  var UNDO_MAX_CHARS = 8 * 1024 * 1024;
+  var SEARCH_TIMEOUT_MS = 1500;
 
   var DEFAULT_SETTINGS = {
     pageSize: 50,
@@ -364,14 +370,22 @@
     /**
      * Collect literal or regex matches up to `limit` for navigation and a
      * "current/total" counter.  Scanning is cached by the store per query.
+     * `deadline` is an optional absolute timestamp; the scan bails out with
+     * `timedOut` when the main thread has been busy too long.
      */
-    function collectSearchMatches(text, query, regexMode, limit) {
+    function collectSearchMatches(text, query, regexMode, limit, deadline) {
       var matches = [];
       var cap = Math.max(1, Math.trunc(limit) || 20000);
       if (!query) return { matches: matches, truncated: false };
+      function expired() {
+        return typeof deadline === 'number' && Date.now() > deadline;
+      }
       if (!regexMode) {
         var position = 0;
         while (matches.length < cap) {
+          if ((matches.length & 1023) === 0 && expired()) {
+            return { matches: matches, truncated: false, timedOut: true };
+          }
           var found = text.indexOf(query, position);
           if (found < 0) break;
           matches.push({ index: found, length: query.length });
@@ -390,8 +404,12 @@
         };
       }
       var match;
+      var steps = 0;
       pattern.lastIndex = 0;
       while (matches.length < cap && (match = pattern.exec(text)) !== null) {
+        if (((steps++) & 63) === 0 && expired()) {
+          return { matches: matches, truncated: false, timedOut: true };
+        }
         matches.push({ index: match.index, length: match[0].length });
         if (match[0].length === 0) pattern.lastIndex++;
         if (pattern.lastIndex > text.length) break;
@@ -924,6 +942,79 @@
   })();
 
   // ---------------------------------------------------------------------------
+  // Search scanning.  Regex scanning can backtrack catastrophically, so it runs
+  // in a disposable worker with a hard timeout; without a worker it falls back
+  // to a deadline-checked main-thread scan.
+  // ---------------------------------------------------------------------------
+
+  var SEARCH_WORKER_SOURCE = [
+    "self.onmessage = function (event) {",
+    "  var data = event.data || {};",
+    "  var text = String(data.text || '');",
+    "  var query = String(data.query || '');",
+    "  var cap = Math.max(1, data.limit || 20000);",
+    "  var matches = [];",
+    "  try {",
+    "    if (!data.regexMode) {",
+    "      var position = 0;",
+    "      while (matches.length < cap) {",
+    "        var found = text.indexOf(query, position);",
+    "        if (found < 0) break;",
+    "        matches.push({ index: found, length: query.length });",
+    "        position = found + Math.max(1, query.length);",
+    "      }",
+    "    } else {",
+    "      var pattern = new RegExp(query, 'gu');",
+    "      var match;",
+    "      while (matches.length < cap && (match = pattern.exec(text)) !== null) {",
+    "        matches.push({ index: match.index, length: match[0].length });",
+    "        if (match[0].length === 0) pattern.lastIndex++;",
+    "        if (pattern.lastIndex > text.length) break;",
+    "      }",
+    "    }",
+    "    self.postMessage({ matches: matches, truncated: matches.length >= cap });",
+    "  } catch (error) {",
+    "    self.postMessage({ matches: matches, truncated: false, error: String((error && error.message) || error) });",
+    "  }",
+    "};",
+  ].join('\n');
+
+  function runSearchWorker(text, query, regexMode, limit, timeoutMs) {
+    return new Promise(function (resolve) {
+      var worker = null;
+      var blobUrl = null;
+      var timer = null;
+      var settled = false;
+      function finish(value) {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) window.clearTimeout(timer);
+        timer = null;
+        if (worker) { try { worker.terminate(); } catch (error) { /* ignore */ } worker = null; }
+        if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch (error) { /* ignore */ } blobUrl = null; }
+        resolve(value);
+      }
+      try {
+        blobUrl = URL.createObjectURL(new Blob([SEARCH_WORKER_SOURCE], { type: 'text/javascript' }));
+        worker = new Worker(blobUrl);
+        worker.onmessage = function (event) { finish(event.data || {}); };
+        worker.onerror = function () { finish({ unavailable: true }); };
+        timer = window.setTimeout(function () { finish({ timedOut: true }); }, timeoutMs);
+        worker.postMessage({ text: text, query: query, regexMode: regexMode, limit: limit });
+      } catch (error) {
+        finish({ unavailable: true });
+      }
+    });
+  }
+
+  async function collectSearchMatchesAsync(text, query, regexMode, limit) {
+    var result = await runSearchWorker(text, query, regexMode, limit, SEARCH_TIMEOUT_MS);
+    if (result && result.timedOut) return { matches: [], truncated: false, timedOut: true };
+    if (result && !result.unavailable) return result;
+    return core.collectSearchMatches(text, query, regexMode, limit, Date.now() + SEARCH_TIMEOUT_MS);
+  }
+
+  // ---------------------------------------------------------------------------
   // Locale dictionaries (flat keys, registered into the Client locale service).
   // ---------------------------------------------------------------------------
 
@@ -951,7 +1042,10 @@
     'library.encodingLabel': 'Text encoding',
     'library.importReportTitle': 'Import result',
     'library.importReportHint': 'Wrong characters? Pick another encoding and re-decode. Files are read again only on this device.',
-    'library.importReportSummaryFail': 'Import failed for {count} file(s).',
+    'library.importFailedCount': 'Failed {count} file(s).',
+    'library.importSkipped': 'Skipped {count} duplicate(s).',
+    'library.importSkippedRow': 'Already imported as “{alias}”; skipped.',
+    'library.addAnyway': 'Add anyway',
     'library.importedAs': 'Imported as “{alias}” ({encoding})',
     'library.redecodedAs': 'Re-decoded as “{alias}” ({encoding})',
     'library.redecode': 'Re-decode',
@@ -985,6 +1079,10 @@
     'library.batchDeleteMessage': 'Delete {count} selected book(s)? Only imported copies and progress are removed.',
     'library.deleting': 'Deleting…',
     'notice.deletedMany': 'Deleted {count} book(s).',
+    'notice.deleted': 'Deleted “{alias}” from the library.',
+    'notice.undo': 'Undo',
+    'notice.restored': 'Restored “{alias}”.',
+    'notice.restoredMany': 'Restored {count} book(s).',
     'library.cancel': 'Cancel',
     'library.save': 'Save',
     'library.original': 'Original',
@@ -994,9 +1092,9 @@
     'library.lastRead': 'Last at {percent}%',
     'library.neverRead': 'Not started',
     'library.importDone': 'Imported {count} book(s).',
-    'library.importDoneSome': 'Imported {count} book(s); {failed} failed.',
     'library.storageError': 'Local storage is unavailable, so the library cannot be saved.',
     'library.missingCopy': 'This library copy is missing. Delete the row and import again.',
+    'library.restoreFailed': 'Could not restore the deleted book.',
     'library.copyNote': 'Books, progress and settings stay in this browser profile. No messages are sent to the conversation or the model.',
     'library.loading': 'Loading…',
     'library.progressLabel': 'Reading progress',
@@ -1041,6 +1139,8 @@
     'reader.end': 'End of book',
     'reader.start': 'Start of book',
     'reader.notFound': 'Not found',
+    'reader.searchTimeout': 'Search stopped: the expression is too complex. Try a simpler pattern.',
+    'reader.searchError': 'Search failed. Try again.',
     'reader.noPrevious': 'No previous match',
     'reader.noNext': 'No next match',
     'reader.found': 'Found',
@@ -1081,7 +1181,10 @@
     'library.encodingLabel': '文本编码',
     'library.importReportTitle': '导入结果',
     'library.importReportHint': '正文乱码时可以改编码重新解码；文件只在这台设备上重新读取。',
-    'library.importReportSummaryFail': '{count} 个文件导入失败。',
+    'library.importFailedCount': '{count} 个文件失败。',
+    'library.importSkipped': '跳过 {count} 本重复书籍。',
+    'library.importSkippedRow': '已存在《{alias}》，已跳过。',
+    'library.addAnyway': '仍然添加',
     'library.importedAs': '已导入为《{alias}》（{encoding}）',
     'library.redecodedAs': '已重新解码为《{alias}》（{encoding}）',
     'library.redecode': '重新解码',
@@ -1115,6 +1218,10 @@
     'library.batchDeleteMessage': '确定删除选中的 {count} 本书？只删除导入副本和进度。',
     'library.deleting': '正在删除…',
     'notice.deletedMany': '已删除 {count} 本书。',
+    'notice.deleted': '已从书库删除《{alias}》。',
+    'notice.undo': '撤销',
+    'notice.restored': '已恢复《{alias}》。',
+    'notice.restoredMany': '已恢复 {count} 本书。',
     'library.cancel': '取消',
     'library.save': '保存',
     'library.original': '原始文件',
@@ -1124,9 +1231,9 @@
     'library.lastRead': '上次读到 {percent}%',
     'library.neverRead': '尚未开始',
     'library.importDone': '已导入 {count} 本书。',
-    'library.importDoneSome': '已导入 {count} 本书，{failed} 本失败。',
     'library.storageError': '本机存储不可用，书库无法保存。',
     'library.missingCopy': '书库副本已丢失。删除这一行后重新导入即可。',
+    'library.restoreFailed': '无法恢复刚删除的书籍。',
     'library.copyNote': '书籍、进度和设置只保存在本机浏览器中。不会向当前对话或模型发送消息。',
     'library.loading': '载入中…',
     'library.progressLabel': '阅读进度',
@@ -1171,6 +1278,8 @@
     'reader.end': '已到末尾',
     'reader.start': '已到开头',
     'reader.notFound': '未找到',
+    'reader.searchTimeout': '搜索超时：表达式过于复杂，请换一个更简单的写法。',
+    'reader.searchError': '搜索失败，请重试。',
     'reader.noPrevious': '没有上一个匹配',
     'reader.noNext': '没有下一个匹配',
     'reader.found': '已定位',
@@ -1535,6 +1644,9 @@
     var visiblePage = null;
     var composerState = { draft: '', attachments: 0 };
     var searchMatchCache = null;
+    var searchRequestSeq = 0;
+    var undoBuffer = null;
+    var undoExpireTimer = null;
 
     var state = {
       ready: false,
@@ -1604,16 +1716,99 @@
       }, state.settings.hiddenSeconds * 1000);
     }
 
-    function flash(text, tone) {
+    function flash(text, tone, options) {
       clearNoticeTimer();
+      var opts = options || {};
       var id = Date.now() + ':' + Math.random();
-      set({ notice: { id: id, text: text, tone: tone || 'info' } });
+      var notice = { id: id, text: text, tone: tone || 'info' };
+      if (opts.actionLabel && typeof opts.action === 'function') {
+        notice.actionLabel = opts.actionLabel;
+        notice.action = opts.action;
+      }
+      set({ notice: notice });
       // Longer messages need longer to read; keep a 2.6s floor and a 6s cap.
-      var duration = Math.min(6000, 2600 + String(text || '').length * 70);
+      var duration = typeof opts.duration === 'number' && Number.isFinite(opts.duration) && opts.duration > 0
+        ? opts.duration
+        : Math.min(6000, 2600 + String(text || '').length * 70);
       noticeTimer = window.setTimeout(function () {
         noticeTimer = null;
         if (state.notice && state.notice.id === id) set({ notice: null });
       }, duration);
+      return id;
+    }
+
+    function clearUndoExpire() {
+      if (undoExpireTimer !== null) {
+        window.clearTimeout(undoExpireTimer);
+        undoExpireTimer = null;
+      }
+    }
+
+    function clearUndoBuffer() {
+      clearUndoExpire();
+      undoBuffer = null;
+    }
+
+    /**
+     * Keep the deleted record for a few seconds so it can be written back
+     * without re-reading the original file.  Oversized batches skip undo.
+     */
+    function beginUndo(entries, lastId) {
+      var usable = [];
+      var total = 0;
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        if (!entry || !entry.record || !entry.meta || typeof entry.record.text !== 'string') continue;
+        total += entry.record.text.length;
+        usable.push(entry);
+      }
+      clearUndoBuffer();
+      if (!usable.length || total > UNDO_MAX_CHARS) return false;
+      undoBuffer = { entries: usable, lastId: lastId || null };
+      undoExpireTimer = window.setTimeout(function () {
+        undoExpireTimer = null;
+        undoBuffer = null;
+      }, UNDO_WINDOW_MS);
+      return true;
+    }
+
+    async function undoDelete() {
+      var buffer = undoBuffer;
+      if (!buffer) return { ok: false };
+      clearUndoBuffer();
+      var books = state.books.slice();
+      var restored = [];
+      for (var i = 0; i < buffer.entries.length; i++) {
+        var entry = buffer.entries[i];
+        try {
+          await idbPut(entry.record);
+        } catch (error) {
+          continue;
+        }
+        var exists = books.some(function (book) { return book.id === entry.meta.id; });
+        if (!exists) books.push(entry.meta);
+        if (entry.progress) progressMap[entry.meta.id] = entry.progress;
+        restored.push(entry.meta);
+      }
+      if (!restored.length) {
+        set({ error: tr('library.restoreFailed') });
+        return { ok: false };
+      }
+      saveLibrary(books);
+      writeJson(LS_PROGRESS, progressMap);
+      var patch = { books: books, notice: null };
+      if (buffer.lastId && !state.lastBookId) {
+        writeJson(LS_LAST, buffer.lastId);
+        patch.lastBookId = buffer.lastId;
+      }
+      set(patch);
+      flash(
+        restored.length === 1
+          ? tr('notice.restored', { alias: restored[0].alias })
+          : tr('notice.restoredMany', { count: restored.length }),
+        'success'
+      );
+      return { ok: true, restored: restored.length };
     }
 
     function saveLibrary(books) {
@@ -1718,6 +1913,15 @@
     async function deleteBook(id) {
       var meta = state.books.find(function (book) { return book.id === id; });
       if (!meta) return { ok: false };
+      var record = null;
+      if (!(Number(meta.charCount) > UNDO_MAX_CHARS)) {
+        try { record = await idbGet(id); } catch (error) { record = null; }
+      }
+      var progress = progressMap[id]
+        ? Object.assign({}, progressMap[id], {
+          history: Array.isArray(progressMap[id].history) ? progressMap[id].history.slice() : [],
+        })
+        : null;
       try {
         await idbDelete(id);
       } catch (error) {
@@ -1730,11 +1934,17 @@
       var books = state.books.filter(function (book) { return book.id !== id; });
       saveLibrary(books);
       set({ books: books, notice: null });
-      if (state.lastBookId === id) {
+      var wasLast = state.lastBookId === id;
+      if (wasLast) {
         writeJson(LS_LAST, null);
         set({ lastBookId: null });
       }
-      flash(tr('notice.deleted', { alias: meta.alias }), 'info');
+      var undoable = beginUndo([{ record: record, meta: meta, progress: progress }], wasLast ? id : null);
+      flash(tr('notice.deleted', { alias: meta.alias }), 'info', undoable ? {
+        actionLabel: tr('notice.undo'),
+        action: undoDelete,
+        duration: UNDO_WINDOW_MS,
+      } : null);
       return { ok: true };
     }
 
@@ -1743,6 +1953,28 @@
         return typeof id === 'string' && list.indexOf(id) === index;
       });
       if (!wanted.length) return { ok: false };
+      var captured = [];
+      var capturedChars = 0;
+      for (var c = 0; c < wanted.length; c++) {
+        var wantedId = wanted[c];
+        var wantedMeta = state.books.filter(function (book) { return book.id === wantedId; })[0];
+        if (!wantedMeta) continue;
+        var record = null;
+        var bookChars = Number(wantedMeta.charCount) || 0;
+        if (bookChars <= UNDO_MAX_CHARS && capturedChars + bookChars <= UNDO_MAX_CHARS) {
+          try { record = await idbGet(wantedId); } catch (error) { record = null; }
+          if (record && typeof record.text === 'string') {
+            if (capturedChars + record.text.length > UNDO_MAX_CHARS) record = null;
+            else capturedChars += record.text.length;
+          }
+        }
+        var savedProgress = progressMap[wantedId]
+          ? Object.assign({}, progressMap[wantedId], {
+            history: Array.isArray(progressMap[wantedId].history) ? progressMap[wantedId].history.slice() : [],
+          })
+          : null;
+        captured.push({ record: record, meta: wantedMeta, progress: savedProgress });
+      }
       var deleted = [];
       var failures = [];
       for (var i = 0; i < wanted.length; i++) {
@@ -1757,23 +1989,30 @@
         set({ error: failures[0] || tr('library.storageError') });
         return { ok: false, failed: failures.length };
       }
+      var lastId = state.lastBookId;
       if (state.active && deleted.indexOf(state.active.id) >= 0) closeBook();
       deleted.forEach(function (id) { delete progressMap[id]; });
       writeJson(LS_PROGRESS, progressMap);
       var books = state.books.filter(function (book) { return deleted.indexOf(book.id) < 0; });
       var saved = saveLibrary(books);
       var patch = { books: books };
-      if (state.lastBookId && deleted.indexOf(state.lastBookId) >= 0) {
+      if (lastId && deleted.indexOf(lastId) >= 0) {
         writeJson(LS_LAST, null);
         patch.lastBookId = null;
       }
       set(patch);
+      var deletedEntries = captured.filter(function (entry) { return deleted.indexOf(entry.meta.id) >= 0; });
+      var undoable = beginUndo(deletedEntries, lastId && deleted.indexOf(lastId) >= 0 ? lastId : null);
       if (failures.length) {
         set({ error: tr('library.batchDeleteSomeFailed', { count: failures.length }) });
-        return { ok: false, deleted: deleted.length, failed: failures.length };
       }
+      flash(tr('notice.deletedMany', { count: deleted.length }), 'info', undoable ? {
+        actionLabel: tr('notice.undo'),
+        action: undoDelete,
+        duration: UNDO_WINDOW_MS,
+      } : null);
+      if (failures.length) return { ok: false, deleted: deleted.length, failed: failures.length };
       if (!saved) return { ok: false, deleted: deleted.length, failed: 0 };
-      flash(tr('notice.deletedMany', { count: deleted.length }), 'info');
       return { ok: true, deleted: deleted.length };
     }
 
@@ -1934,8 +2173,11 @@
       return { ok: true };
     }
 
-    function search(query, direction, regexMode) {
+    async function search(query, direction, regexMode) {
       if (!state.active) return { ok: false, messageKey: 'reader.notFound' };
+      var requestId = ++searchRequestSeq;
+      var bookId = state.active.id;
+      var searchText = state.active.text;
       var text = String(query == null ? '' : query).trim();
       if (!text) return { ok: false, messageKey: 'reader.searchEmpty' };
       var useRegex = regexMode === true;
@@ -1953,9 +2195,16 @@
       if (previousDirection && state.cursor <= 0) {
         return { ok: false, messageKey: 'reader.noPrevious' };
       }
-      var cacheKey = state.active.id + '\u0000' + (useRegex ? 'r' : 't') + '\u0000' + text;
+      var cacheKey = bookId + '\u0000' + (useRegex ? 'r' : 't') + '\u0000' + text;
       if (!searchMatchCache || searchMatchCache.key !== cacheKey) {
-        var collected = core.collectSearchMatches(state.active.text, text, useRegex, 20000);
+        var collected = await collectSearchMatchesAsync(searchText, text, useRegex, 20000);
+        if (requestId !== searchRequestSeq) return { ok: false, stale: true };
+        if (!state.active || state.active.id !== bookId || state.active.text !== searchText || !state.searchOpen) {
+          return { ok: false, stale: true };
+        }
+        if (collected.timedOut) {
+          return { ok: false, messageKey: 'reader.searchTimeout' };
+        }
         if (collected.error) {
           return { ok: false, messageKey: 'reader.invalidRegex', message: collected.error };
         }
@@ -2207,11 +2456,27 @@
       return updated;
     }
 
+    /** Same source file and decoded length: treat it as the same book. */
+    function findDuplicateBook(sourceName, charCount, format) {
+      var name = String(sourceName || '').toLowerCase();
+      var kind = format || 'txt';
+      if (!name) return null;
+      for (var i = 0; i < state.books.length; i++) {
+        var book = state.books[i];
+        if (String(book.sourceName || '').toLowerCase() !== name) continue;
+        if (Number(book.charCount) !== charCount) continue;
+        if ((book.format || 'txt') !== kind) continue;
+        return book;
+      }
+      return null;
+    }
+
     async function importFiles(files) {
       var list = Array.from(files || []);
-      if (!list.length) return { ok: true, imported: 0, failed: 0 };
+      if (!list.length) return { ok: true, imported: 0, skipped: 0, failed: 0 };
       var items = list.map(newImportItem);
       var imported = 0;
+      var skipped = 0;
       // The report is the result view: it appears only after every file has
       // been read, while the library's inline progress bar owns the wait.
       set({ importReport: null, error: null });
@@ -2238,6 +2503,21 @@
               },
             });
           });
+          var duplicate = findDuplicateBook(item.file.name, decoded.text.length, decoded.format);
+          if (duplicate) {
+            skipped += 1;
+            Object.assign(item, {
+              ok: true,
+              skipped: true,
+              duplicateOf: duplicate.alias,
+              encoding: decoded.encoding,
+              encodingKind: decoded.encodingKind || '',
+              uncertain: decoded.uncertain === true,
+              encodable: (decoded.format || 'txt') !== 'epub',
+              error: '',
+            });
+            continue;
+          }
           var meta = await addImportedBook(item.file, decoded);
           imported += 1;
           Object.assign(item, {
@@ -2261,7 +2541,7 @@
         importing: null,
         importReport: { reportId: 'report-' + Date.now(), items: items },
       });
-      return { ok: imported === items.length, imported: imported, failed: items.length - imported };
+      return { ok: imported === items.length, imported: imported, skipped: skipped, failed: items.length - imported - skipped };
     }
 
     /**
@@ -2303,6 +2583,7 @@
             busy: false,
             percent: undefined,
             ok: true,
+            skipped: false,
             bookId: meta.id,
             alias: meta.alias,
             encoding: meta.encoding,
@@ -2326,6 +2607,7 @@
       disposed = true;
       clearHide();
       clearNoticeTimer();
+      clearUndoBuffer();
       listeners.clear();
       if (databasePromise) databasePromise.then(function (db) { try { db.close(); } catch (error) { /* ignore */ } });
     }
@@ -2525,6 +2807,9 @@
       right: 0;
       bottom: 0;
       z-index: 4;
+      display: flex;
+      align-items: center;
+      gap: 8px;
       max-width: min(360px, 72vw);
       overflow: hidden;
       padding: 5px 9px;
@@ -2543,6 +2828,26 @@
     .sr-input-toast[data-tone='success'] { color: var(--dsw-alias-state-success-primary); }
     .sr-input-toast[data-tone='warn'] { color: var(--dsw-alias-state-warn-primary); }
     .sr-input-toast[data-tone='error'] { color: var(--dsw-alias-state-error-primary); }
+    .sr-input-toast-text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sr-input-toast-action {
+      flex: none;
+      height: 20px;
+      padding: 0 7px;
+      border: 1px solid currentColor;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--dsw-alias-brand-primary);
+      font: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+    .sr-input-toast-action:hover { background: var(--dsw-alias-bg-layer-2); }
     .sr-input-search {
       position: absolute;
       left: 14px;
@@ -2826,6 +3131,7 @@
     }
     .sr-report-row[data-ok] .sr-report-state { color: var(--dsw-alias-state-success-primary); }
     .sr-report-row[data-failed] .sr-report-state { color: var(--dsw-alias-state-error-primary); }
+    .sr-report-row[data-skipped] .sr-report-state { color: var(--dsw-alias-state-warn-primary); }
     .sr-report-warn {
       color: var(--dsw-alias-state-warn-primary);
       font-size: 11px;
@@ -3139,6 +3445,12 @@
       font-size: 11px;
       line-height: 17px;
     }
+    .sr-version-line {
+      margin: 2px 0 0;
+      color: var(--dsw-alias-label-secondary);
+      font-size: 11px;
+      line-height: 17px;
+    }
     .sr-alert {
       margin: 0 0 10px;
       padding: 7px 9px;
@@ -3171,6 +3483,22 @@
     .sr-notice[data-tone='success'] { border-left-color: var(--dsw-alias-state-success-primary); }
     .sr-notice[data-tone='warn'] { border-left-color: var(--dsw-alias-state-warn-primary); }
     .sr-notice[data-tone='error'] { border-left-color: var(--dsw-alias-state-error-primary); }
+    .sr-notice-text { flex: 1 1 auto; min-width: 0; }
+    .sr-notice-action {
+      flex: none;
+      margin-left: 8px;
+      height: 24px;
+      padding: 0 9px;
+      border: 1px solid var(--dsw-alias-brand-primary);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--dsw-alias-brand-primary);
+      font: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sr-notice-action:hover { background: var(--dsw-alias-bg-layer-1); }
     .sr-notice-slot { padding: 0 16px 14px; }
     .sr-settings { display: flex; flex-direction: column; gap: 14px; }
     .sr-field { display: flex; flex-direction: column; gap: 4px; }
@@ -3484,8 +3812,16 @@
         bodyContent = bodyText;
       }
 
-      function runSearch(direction) {
-        var result = store.search(query, direction, regexMode);
+      async function runSearch(direction) {
+        var result;
+        try {
+          result = await store.search(query, direction, regexMode);
+        } catch (error) {
+          setMatchInfo(null);
+          setSearchMessage({ key: 'reader.searchError', text: t('reader.searchError'), tone: 'error' });
+          return;
+        }
+        if (result && result.stale) return;
         if (result.ok) {
           setSearchMessage(null);
           setMatchInfo(typeof result.ordinal === 'number'
@@ -3496,7 +3832,9 @@
             }
             : null);
         } else {
-          if (result.messageKey === 'reader.invalidRegex') setMatchInfo(null);
+          if (result.messageKey === 'reader.invalidRegex' || result.messageKey === 'reader.searchTimeout') {
+            setMatchInfo(null);
+          }
           setSearchMessage({
             key: result.messageKey || 'reader.notFound',
             text: result.messageKey
@@ -3534,7 +3872,24 @@
           'data-tone': state.notice.tone || 'info',
           role: 'status',
           title: state.notice.text,
-        }, state.notice.text);
+        },
+          h('span', { className: 'sr-input-toast-text' }, state.notice.text),
+          state.notice.actionLabel
+            ? h('button', {
+              type: 'button',
+              className: 'sr-input-toast-action',
+              onMouseDown: function (event) {
+                event.preventDefault();
+                event.stopPropagation();
+              },
+              onClick: function (event) {
+                event.preventDefault();
+                event.stopPropagation();
+                var action = state.notice && state.notice.action;
+                if (typeof action === 'function') action();
+              },
+            }, state.notice.actionLabel)
+            : null);
       }
 
       var searchStatusText = searchMessage
@@ -3957,13 +4312,14 @@
       if (!report) return null;
 
       var items = report.items || [];
-      var okCount = items.filter(function (item) { return item.ok; }).length;
-      var failedCount = items.length - okCount;
-      var summary = okCount === items.length
-        ? t('library.importDone', { count: okCount })
-        : okCount === 0
-          ? t('library.importReportSummaryFail', { count: failedCount })
-          : t('library.importDoneSome', { count: okCount, failed: failedCount });
+      var importedCount = items.filter(function (item) { return item.ok && !item.skipped; }).length;
+      var skippedCount = items.filter(function (item) { return item.skipped; }).length;
+      var failedCount = items.filter(function (item) { return !item.ok && item.error; }).length;
+      var summaryParts = [];
+      if (importedCount) summaryParts.push(t('library.importDone', { count: importedCount }));
+      if (skippedCount) summaryParts.push(t('library.importSkipped', { count: skippedCount }));
+      if (failedCount) summaryParts.push(t('library.importFailedCount', { count: failedCount }));
+      var summary = summaryParts.join(' ') || t('library.importDone', { count: 0 });
 
       function choiceFor(item) {
         if (Object.prototype.hasOwnProperty.call(choices, item.itemId)) return choices[item.itemId];
@@ -3984,6 +4340,8 @@
         var status = null;
         if (busy) {
           status = h('span', { className: 'sr-report-state' }, t('library.importBusy', { percent: item.percent || 0 }));
+        } else if (item.skipped) {
+          status = h('span', { className: 'sr-report-state' }, t('library.importSkippedRow', { alias: item.duplicateOf }));
         } else if (item.ok) {
           status = h('span', { className: 'sr-report-state' }, t(item.redecoded ? 'library.redecodedAs' : 'library.importedAs', {
             alias: item.alias,
@@ -3994,14 +4352,15 @@
         return h('li', {
           key: item.itemId,
           className: 'sr-report-row',
-          'data-ok': item.ok ? '' : undefined,
+          'data-ok': item.ok && !item.skipped ? '' : undefined,
+          'data-skipped': item.skipped ? '' : undefined,
           'data-failed': (!item.ok && item.error) ? '' : undefined,
         },
           h('div', { className: 'sr-report-row-main' },
             h('span', { className: 'sr-report-name', title: item.name }, item.name),
             status,
             item.error ? h('span', { className: 'sr-report-error' }, item.error) : null,
-            item.ok && item.uncertain ? h('span', { className: 'sr-report-warn' }, t('library.importUncertain')) : null),
+            item.ok && !item.skipped && item.uncertain ? h('span', { className: 'sr-report-warn' }, t('library.importUncertain')) : null),
           item.encodable ? h('div', { className: 'sr-report-actions' },
             h('select', {
               className: 'sr-select',
@@ -4021,7 +4380,7 @@
               onClick: function () { void store.retryImportItem(item.itemId, value); },
             }, busy
               ? t('library.importBusy', { percent: item.percent || 0 })
-              : item.ok ? t('library.redecode') : t('library.retryImport'))
+              : item.skipped ? t('library.addAnyway') : item.ok ? t('library.redecode') : t('library.retryImport'))
           ) : null);
       }
 
@@ -4298,7 +4657,8 @@
             shortcutRow('search', 'settings.shortcutSearch')),
           state.shortcutError ? h('span', { className: 'sr-shortcut-error', role: 'alert' }, state.shortcutError) : null,
           h('span', { className: 'sr-field-hint' }, t('settings.shortcutHint'))),
-        h('p', { className: 'sr-note-line' }, t('settings.localOnly') + ' ' + t('settings.resetHint')));
+        h('p', { className: 'sr-note-line' }, t('settings.localOnly') + ' ' + t('settings.resetHint')),
+        h('p', { className: 'sr-version-line' }, 'DSH Fish Reader v' + PLUGIN_VERSION));
 
       var booksView = h('div', { onDragOver: function (event) { event.preventDefault(); }, onDrop: onDropFiles },
         h('div', { className: 'sr-library-toolbar' },
@@ -4391,7 +4751,18 @@
           })));
 
       var noticeView = state.notice
-        ? h('div', { className: 'sr-notice', 'data-tone': state.notice.tone || 'info', role: 'status' }, state.notice.text)
+        ? h('div', { className: 'sr-notice', 'data-tone': state.notice.tone || 'info', role: 'status' },
+          h('span', { className: 'sr-notice-text' }, state.notice.text),
+          state.notice.actionLabel
+            ? h('button', {
+              type: 'button',
+              className: 'sr-notice-action',
+              onClick: function () {
+                var action = state.notice && state.notice.action;
+                if (typeof action === 'function') action();
+              },
+            }, state.notice.actionLabel)
+            : null)
         : null;
 
       var confirmTitle = confirm

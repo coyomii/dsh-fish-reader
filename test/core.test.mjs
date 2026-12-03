@@ -288,3 +288,21 @@ test('alias helpers keep names unique and readable', () => {
   assert.equal(core.uniqueAlias('活着', [{ alias: '活着' }]), '活着 (2)')
   assert.equal(core.uniqueAlias('活着', [{ alias: '活着' }, { alias: '活着 (2)' }]), '活着 (3)')
 })
+
+test('search scanning bails out when its deadline has passed', () => {
+  const text = 'abc'.repeat(20000)
+  const plain = core.collectSearchMatches(text, 'abc', false, 20000, Date.now() - 1)
+  assert.equal(plain.timedOut, true)
+  const regex = core.collectSearchMatches(text, 'a', true, 20000, Date.now() - 1)
+  assert.equal(regex.timedOut, true)
+  const normal = core.collectSearchMatches('abcabc', 'abc', false, 10)
+  assert.equal(normal.matches.length, 2)
+  assert.equal(normal.timedOut, undefined)
+})
+
+test('PLUGIN_VERSION matches package.json', () => {
+  const packageJson = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'))
+  const source = fs.readFileSync(path.join(here, '..', 'client.js'), 'utf8')
+  const escaped = packageJson.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  assert.match(source, new RegExp("var PLUGIN_VERSION = '" + escaped + "'"))
+})

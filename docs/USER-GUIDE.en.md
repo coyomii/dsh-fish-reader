@@ -32,9 +32,11 @@ The text appears in the composer placeholder, with the page controls beside **Fu
 
 - **Batch import**: click **Batch import TXT / EPUB** to select multiple files, or drag multiple TXT/EPUB files into the library.
 - **Import result dialog**: it opens after every file has been read and lists each one as imported or failed; progress during the import stays in the library; imported rows show the title and the encoding that was detected.
+- **Duplicate import**: importing the same file again (same name and character count) is marked “already imported” and skipped; click **Add anyway** when a copy is really wanted.
 - **Wrong encoding**: pick an encoding for that one file and click **Re-decode** to read it again in place, keeping the title and progress; failed rows show the reason and offer **Retry** with the chosen encoding.
 - **Batch delete**: click **Select**, check several books, then click **Delete selected** and confirm in the dialog.
 - Single-book deletion uses the same confirmation dialog.
+- **Undo delete**: for five seconds the notice offers **Undo**, which restores the book together with its reading progress.
 - Deleting removes only the imported copies and reading progress; **original files are untouched**.
 - **Select all** selects every book in the current filter results.
 
@@ -157,7 +159,11 @@ On macOS use `~/Library/Application Support/@deepseek-ai/dsh-desktop/`, on Linux
 
 ### Regex search is slow
 
-Regex search scans the whole book. Very complex expressions can take a long time; prefer a more specific pattern.
+Regex search scans the whole book. The scan runs in a disposable worker and is stopped after 1.5 seconds with a “search timed out” message instead of freezing the composer; use a more specific pattern.
+
+### How do I check the plugin version
+
+Open the library and go to **Settings**; the version is shown at the bottom as `DSH Fish Reader vX.Y.Z`.
 
 ## Compatibility
 

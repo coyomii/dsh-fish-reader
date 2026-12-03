@@ -36,15 +36,15 @@ git clone https://github.com/coyomii/dsh-fish-reader.git
 
 ```text
 plugin_manager install_bundle
-target: dsh-fish-reader@1.3.0
+target: dsh-fish-reader@1.4.0
 ```
 
-或在支持包名安装的 Plugins 入口填入 `dsh-fish-reader@1.3.0`。
+或在支持包名安装的 Plugins 入口填入 `dsh-fish-reader@1.4.0`。
 
 也可以直接用 DSH CLI：
 
 ```powershell
-dsh plugin --profile desktop add dsh-fish-reader@1.3.0
+dsh plugin --profile desktop add dsh-fish-reader@1.4.0
 ```
 
 `--profile` 按你的实际 profile 名称调整（常见为 `desktop` 或 `web`）。
@@ -157,3 +157,4 @@ node --test dsh-fish-reader/test/core.test.mjs
 普通用户使用说明见 [docs/USER-GUIDE.md](docs/USER-GUIDE.md)（英文见 [docs/USER-GUIDE.en.md](docs/USER-GUIDE.en.md)）。
 
 详细实现与实测记录见 [docs/DETAIL.md](docs/DETAIL.md)。
+

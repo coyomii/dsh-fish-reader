@@ -16,7 +16,7 @@
   var MODULE_ID = 'dsh-fish-reader';
   var NS = 'fish-reader';
   // Kept in sync with package.json by test/core.test.mjs.
-  var PLUGIN_VERSION = '1.3.0';
+  var PLUGIN_VERSION = '1.4.0';
   var DB_NAME = 'dsh-fish-reader';
   var LS_SETTINGS = 'dsh-fish-reader/settings';
   var LS_LIBRARY = 'dsh-fish-reader/library';
@@ -5869,3 +5869,4 @@
     },
   });
 })();
+

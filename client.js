@@ -5100,7 +5100,6 @@
       var fileRef = React.useRef(null);
       var restoreFileRef = React.useRef(null);
       var restorePrepState = React.useState(null);
-      var restorePrep = restorePrepState[0];
       var setRestorePrep = restorePrepState[1];
       var tab = state.libraryTab || 'books';
       var selectingState = React.useState(false);

@@ -48,7 +48,7 @@ Open **Library → Settings → Library backup**:
 - **Export selected** exports the books checked on the Books tab (useful for splitting large libraries).
 - The file is saved to the system download folder as `dsh-fish-reader-backup-YYYYMMDD-HHmm.zip`.
 - **Import library** reads such a ZIP and first shows how many books will be added/skipped and how many positions restored; nothing is written before you confirm.
-- Books already present (same id, or same filename and character count) are skipped and their progress is not overwritten; title conflicts get ` (2)`.
+- Books already present (same id, or same filename and character count) are skipped and their progress is not overwritten; title conflicts get ` (2)`. For a duplicate during a normal import, use **Add anyway** in the result to keep a copy.
 - Backups exclude settings and shortcuts; the file is created and read only on this device.
 
 ## Library search and sort

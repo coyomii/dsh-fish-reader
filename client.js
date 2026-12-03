@@ -3221,6 +3221,7 @@
     .sr-book[data-selecting] {
       grid-template-columns: auto minmax(0, 1fr);
     }
+    .sr-book[data-selecting] .sr-book-progress { grid-column: 2 / -1; }
     .sr-book-check {
       display: flex;
       align-items: center;
@@ -3343,7 +3344,8 @@
     .sr-book {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
-      gap: 10px;
+      column-gap: 10px;
+      row-gap: 0;
       align-items: center;
       padding: 9px 10px;
       border: 1px solid var(--dsw-alias-border-l1);
@@ -3403,13 +3405,24 @@
       font-size: 11px;
       line-height: 16px;
     }
-    .sr-book-progress { display: flex; align-items: center; gap: 7px; margin-top: 5px; min-width: 0; }
-    /* Fixed track: 3-button rows and 4-button rows must keep the same bar length. */
-    .sr-book-progress .sr-progress { flex: 0 1 220px; width: 220px; min-width: 0; max-width: 100%; }
+    .sr-book-progress {
+      display: flex;
+      grid-column: 1 / -1;
+      align-items: center;
+      gap: 8px;
+      margin-top: 5px;
+      min-width: 0;
+    }
+    /* Full-row track: its length depends on the modal width, never on how many
+       action buttons the row happens to show. */
+    .sr-book-progress .sr-progress { flex: 1 1 auto; width: auto; min-width: 0; }
     .sr-book-progress > span {
-      flex: none;
-      min-width: 36px;
+      flex: 0 0 88px;
+      min-width: 0;
+      overflow: hidden;
       text-align: right;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       color: var(--dsw-alias-label-secondary);
       font-size: 10px;
       font-variant-numeric: tabular-nums;
@@ -4203,11 +4216,7 @@
             }) : h('span', { title: book.alias }, book.alias),
             !renaming && active ? h('span', { className: 'sr-chip', 'data-tone': 'brand' }, t('library.active')) : null,
             !renaming && book.uncertain ? h('span', { className: 'sr-chip' }, '编码?') : null),
-          h('div', { className: 'sr-book-meta' }, metaLine),
-          h('div', { className: 'sr-book-progress' },
-            h('div', { className: 'sr-progress', role: 'progressbar', 'aria-label': t('library.progressLabel'), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': percentValue },
-              h('span', { style: { width: percentValue + '%' } })),
-            h('span', null, progress ? t('library.lastRead', { percent: percentValue }) : t('library.neverRead')))),
+          h('div', { className: 'sr-book-meta' }, metaLine)),
         selecting ? null : h('div', { className: 'sr-book-actions' },
           renaming
             ? h(Fragment, null,
@@ -4221,7 +4230,11 @@
               }, progress ? t('library.resume') : t('library.openBook')),
               active ? h('button', { type: 'button', className: 'sr-ghost-btn', onClick: function () { store.closeBook(); } }, t('library.closeBook')) : null,
               h('button', { type: 'button', className: 'sr-ghost-btn', onClick: startRename }, t('library.rename')),
-              h('button', { type: 'button', className: 'sr-ghost-btn', 'data-danger': '', onClick: function () { if (props.onRequestDelete) props.onRequestDelete(book); } }, t('library.delete')))));
+              h('button', { type: 'button', className: 'sr-ghost-btn', 'data-danger': '', onClick: function () { if (props.onRequestDelete) props.onRequestDelete(book); } }, t('library.delete')))),
+        h('div', { className: 'sr-book-progress' },
+          h('div', { className: 'sr-progress', role: 'progressbar', 'aria-label': t('library.progressLabel'), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': percentValue },
+            h('span', { style: { width: percentValue + '%' } })),
+          h('span', null, progress ? t('library.lastRead', { percent: percentValue }) : t('library.neverRead'))));
     }
 
     function ConfirmDialog(props) {

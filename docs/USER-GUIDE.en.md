@@ -79,7 +79,7 @@ Press `Alt+F`, or click the search icon at the right of the reading line.
 
 ### Plain search
 
-- Type text and use the left / right arrows to find previous / next.
+- Type text and click **Search** to run the first search; use the left / right arrows to find previous / next.
 - `Enter` finds next; `Shift+Enter` finds previous.
 - The search box stays open after a hit and shows the current match, for example `3/17`.
 - Search does not wrap around.

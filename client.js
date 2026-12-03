@@ -1429,17 +1429,19 @@
     'library.loading': 'Loading…',
     'library.progressLabel': 'Reading progress',
     'settings.pageSize': 'Maximum characters per segment',
-    'settings.pageSizeHint': 'Narrow windows automatically show fewer characters; the next segment continues exactly where the visible text ended.',
+    'settings.pageSizeHint': 'Narrow windows show fewer characters; the next segment continues after the visible text.',
+    'settings.groupDisplay': 'Reading & display',
+    'settings.unitSeconds': 'sec',
     'settings.hiddenSeconds': 'Auto-hide after (seconds)',
-    'settings.hiddenSecondsHint': '0 disables auto-hide. Hiding returns the composer to its native placeholder; progress and buttons disappear with the reader.',
+    'settings.hiddenSecondsHint': '0 disables auto-hide; hiding restores the native placeholder.',
     'settings.trim': 'Trim next segment',
-    'settings.trimHint': 'Removes leading and trailing whitespace from displayed segments. It never skips text in the middle.',
+    'settings.trimHint': 'Display only; never skips body text.',
     'settings.shortcuts': 'Shortcuts',
     'settings.backup': 'Library backup',
     'settings.exportLibrary': 'Export library',
     'settings.exportSelected': 'Export selected ({count})',
     'settings.importLibrary': 'Import library',
-    'settings.backupHint': 'ZIP backup with book text and reading progress. Settings are not included; the file stays on this device.',
+    'settings.backupHint': 'Text and reading progress only, no settings; created and read locally.',
     'settings.backupEstimate': 'Estimated {size}',
     'settings.exporting': 'Exporting {index}/{total}',
     'settings.restoring': 'Restoring {index}/{total}',
@@ -1453,7 +1455,7 @@
     'settings.shortcutCancel': 'Cancel',
     'settings.shortcutReset': 'Reset defaults',
     'settings.shortcutRecording': 'Press new shortcut…',
-    'settings.shortcutHint': 'Click Change, then press a combination containing Alt, Ctrl or Meta. Esc cancels. Avoid combinations already used by DSH.',
+    'settings.shortcutHint': 'Click Change, then press a combination with Alt, Ctrl or Meta. Esc cancels.',
     'settings.shortcutErrorModifier': 'Shortcut must contain Alt, Ctrl or Meta.',
     'settings.shortcutErrorDuplicate': 'That shortcut is already used by another reader action.',
     'settings.shortcutSaved': 'Shortcut saved: {shortcut}',
@@ -1595,17 +1597,19 @@
     'library.loading': '载入中…',
     'library.progressLabel': '阅读进度',
     'settings.pageSize': '每段最多字数',
-    'settings.pageSizeHint': '窗口变窄时会自动减少每段字数；下一段从上一段实际显示的末尾接续，不会漏字。',
+    'settings.pageSizeHint': '窗口变窄时会自动减少；下一段从实际显示的末尾接续。',
+    'settings.groupDisplay': '阅读与显示',
+    'settings.unitSeconds': '秒',
     'settings.hiddenSeconds': '自动隐藏（秒）',
-    'settings.hiddenSecondsHint': '0 表示不自动隐藏。隐藏后输入框回到原生 placeholder，正文、进度和按钮一起消失。',
+    'settings.hiddenSecondsHint': '0 表示不自动隐藏；隐藏后输入框恢复原生 placeholder。',
     'settings.trim': '下一段去除首尾空白',
-    'settings.trimHint': '只影响显示，不会跳过正文中间的文字。',
+    'settings.trimHint': '只影响显示，不会跳过正文。',
     'settings.shortcuts': '快捷键',
     'settings.backup': '书库备份',
     'settings.exportLibrary': '导出书库',
     'settings.exportSelected': '导出选中（{count}）',
     'settings.importLibrary': '导入书库',
-    'settings.backupHint': 'ZIP 备份，包含正文和阅读进度，不含设置；文件只在本机生成和读取。',
+    'settings.backupHint': '含正文与阅读进度，不含设置；只在本机读写。',
     'settings.backupEstimate': '预计 {size}',
     'settings.exporting': '正在导出 {index}/{total}',
     'settings.restoring': '正在恢复 {index}/{total}',
@@ -1619,7 +1623,7 @@
     'settings.shortcutCancel': '取消',
     'settings.shortcutReset': '恢复默认',
     'settings.shortcutRecording': '按下新快捷键…',
-    'settings.shortcutHint': '点击“修改”后按下组合键，至少包含 Alt、Ctrl 或 Meta；Esc 取消。避免与 DSH 已有快捷键冲突。',
+    'settings.shortcutHint': '点“修改”后按组合键，需包含 Alt / Ctrl / Meta；Esc 取消。',
     'settings.shortcutErrorModifier': '快捷键至少包含 Alt、Ctrl 或 Meta。',
     'settings.shortcutErrorDuplicate': '该快捷键已被其他阅读操作使用。',
     'settings.shortcutSaved': '快捷键已保存：{shortcut}',
@@ -4089,18 +4093,6 @@
       line-height: 20px;
     }
     .sr-empty-state strong { display: block; margin-bottom: 3px; color: var(--dsw-alias-label-primary); font-size: 13px; }
-    .sr-note-line {
-      margin: 12px 0 0;
-      color: var(--dsw-alias-label-secondary);
-      font-size: 11px;
-      line-height: 17px;
-    }
-    .sr-version-line {
-      margin: 2px 0 0;
-      color: var(--dsw-alias-label-secondary);
-      font-size: 11px;
-      line-height: 17px;
-    }
     .sr-alert {
       margin: 0 0 10px;
       padding: 7px 9px;
@@ -4150,8 +4142,48 @@
     }
     .sr-notice-action:hover { background: var(--dsw-alias-bg-layer-1); }
     .sr-notice-slot { padding: 0 16px 14px; }
-    .sr-settings { display: flex; flex-direction: column; gap: 14px; }
-    .sr-field { display: flex; flex-direction: column; gap: 4px; }
+    .sr-settings { display: flex; flex-direction: column; gap: 12px; }
+    .sr-settings-card {
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: 9px;
+      background: var(--dsw-alias-bg-layer-1);
+      padding: 10px 12px;
+    }
+    .sr-settings-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 2px; }
+    .sr-settings-title { flex: 1 1 auto; margin: 0; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; line-height: 18px; }
+    .sr-settings-rows { display: flex; flex-direction: column; }
+    .sr-settings-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 0;
+      border-top: 1px solid var(--dsw-alias-border-l1);
+    }
+    .sr-settings-rows .sr-settings-row:first-child { border-top: 0; padding-top: 4px; }
+    .sr-settings-label { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
+    .sr-settings-name { color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 17px; }
+    .sr-settings-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 15px; }
+    .sr-settings-control { display: flex; flex: none; align-items: center; gap: 6px; }
+    .sr-settings-unit { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+    .sr-settings-control input[type='checkbox'] {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: var(--dsw-alias-brand-primary);
+      cursor: pointer;
+    }
+    .sr-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 6px; }
+    .sr-settings-about {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 4px 10px;
+      padding: 0 2px;
+      color: var(--dsw-alias-label-secondary);
+      font-size: 11px;
+      line-height: 16px;
+    }
+    .sr-field-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; }
     .sr-shortcut-list {
       display: flex;
       flex-direction: column;
@@ -4195,10 +4227,6 @@
       font-size: 11px;
       line-height: 16px;
     }
-    .sr-field-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    .sr-field-label { font-size: 12px; font-weight: 600; line-height: 18px; }
-    .sr-field-hint { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; }
-    .sr-field-row { display: flex; align-items: center; gap: 8px; }
     .sr-number {
       box-sizing: border-box;
       width: 96px;
@@ -5321,49 +5349,55 @@
           }, capturing ? t('settings.shortcutCancel') : t('settings.shortcutEdit')));
       }
 
+      function settingsRow(name, hint, control) {
+        return h('div', { className: 'sr-settings-row', key: name },
+          h('div', { className: 'sr-settings-label' },
+            h('span', { className: 'sr-settings-name' }, name),
+            hint ? h('span', { className: 'sr-settings-hint' }, hint) : null),
+          control);
+      }
+
       var settings = h('div', { className: 'sr-settings' },
-        h('div', { className: 'sr-field' },
-          h('div', { className: 'sr-field-head' },
-            h('span', { className: 'sr-field-label' }, t('settings.pageSize')),
-            h('div', { className: 'sr-field-row' },
-              h('input', {
-                className: 'sr-number',
-                type: 'number',
-                min: 5,
-                max: 500,
-                step: 1,
-                value: state.settings.pageSize,
-                'aria-label': t('settings.pageSize'),
-                onChange: function (event) { store.updateSettings({ pageSize: Number(event.target.value) }); },
-              }),
-              h('span', { className: 'sr-field-hint' }, '5–500'))),
-          h('span', { className: 'sr-field-hint' }, t('settings.pageSizeHint'))),
-        h('div', { className: 'sr-field' },
-          h('div', { className: 'sr-field-head' },
-            h('span', { className: 'sr-field-label' }, t('settings.hiddenSeconds')),
-            h('input', {
-              className: 'sr-number',
-              type: 'number',
-              min: 0,
-              max: 3600,
-              step: 1,
-              value: state.settings.hiddenSeconds,
-              'aria-label': t('settings.hiddenSeconds'),
-              onChange: function (event) { store.updateSettings({ hiddenSeconds: Number(event.target.value) }); },
-            })),
-          h('span', { className: 'sr-field-hint' }, t('settings.hiddenSecondsHint'))),
-        h('div', { className: 'sr-field' },
-          h('label', { className: 'sr-check' },
-            h('input', {
-              type: 'checkbox',
-              checked: state.settings.trimNextLine,
-              onChange: function (event) { store.updateSettings({ trimNextLine: event.target.checked }); },
-            }),
-            h('span', null, t('settings.trim'))),
-          h('span', { className: 'sr-field-hint' }, t('settings.trimHint'))),
-        h('div', { className: 'sr-field' },
-          h('div', { className: 'sr-field-head' },
-            h('span', { className: 'sr-field-label' }, t('settings.shortcuts')),
+        h('section', { className: 'sr-settings-card' },
+          h('h3', { className: 'sr-settings-title' }, t('settings.groupDisplay')),
+          h('div', { className: 'sr-settings-rows' },
+            settingsRow(t('settings.pageSize'), t('settings.pageSizeHint'),
+              h('div', { className: 'sr-settings-control' },
+                h('input', {
+                  className: 'sr-number',
+                  type: 'number',
+                  min: 5,
+                  max: 500,
+                  step: 1,
+                  value: state.settings.pageSize,
+                  'aria-label': t('settings.pageSize'),
+                  onChange: function (event) { store.updateSettings({ pageSize: Number(event.target.value) }); },
+                }),
+                h('span', { className: 'sr-settings-unit' }, '5–500'))),
+            settingsRow(t('settings.hiddenSeconds'), t('settings.hiddenSecondsHint'),
+              h('div', { className: 'sr-settings-control' },
+                h('input', {
+                  className: 'sr-number',
+                  type: 'number',
+                  min: 0,
+                  max: 3600,
+                  step: 1,
+                  value: state.settings.hiddenSeconds,
+                  'aria-label': t('settings.hiddenSeconds'),
+                  onChange: function (event) { store.updateSettings({ hiddenSeconds: Number(event.target.value) }); },
+                }),
+                h('span', { className: 'sr-settings-unit' }, t('settings.unitSeconds')))),
+            settingsRow(t('settings.trim'), t('settings.trimHint'),
+              h('div', { className: 'sr-settings-control' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: state.settings.trimNextLine,
+                  'aria-label': t('settings.trim'),
+                  onChange: function (event) { store.updateSettings({ trimNextLine: event.target.checked }); },
+                }))))),
+        h('section', { className: 'sr-settings-card' },
+          h('div', { className: 'sr-settings-card-head' },
+            h('h3', { className: 'sr-settings-title' }, t('settings.shortcuts')),
             h('button', {
               type: 'button',
               className: 'sr-ghost-btn',
@@ -5375,16 +5409,16 @@
             shortcutRow('boss', 'settings.shortcutBoss'),
             shortcutRow('search', 'settings.shortcutSearch')),
           state.shortcutError ? h('span', { className: 'sr-shortcut-error', role: 'alert' }, state.shortcutError) : null,
-          h('span', { className: 'sr-field-hint' }, t('settings.shortcutHint'))),
-        h('div', { className: 'sr-field' },
-          h('div', { className: 'sr-field-head' },
-            h('span', { className: 'sr-field-label' }, t('settings.backup')),
+          h('span', { className: 'sr-settings-hint' }, t('settings.shortcutHint'))),
+        h('section', { className: 'sr-settings-card' },
+          h('div', { className: 'sr-settings-card-head' },
+            h('h3', { className: 'sr-settings-title' }, t('settings.backup')),
             state.books.length
-              ? h('span', { className: 'sr-field-hint' }, t('settings.backupEstimate', {
+              ? h('span', { className: 'sr-settings-hint' }, t('settings.backupEstimate', {
                 size: formatBytes(store.estimateBackupBytes(state.books)),
               }))
               : null),
-          h('div', { className: 'sr-field-row' },
+          h('div', { className: 'sr-settings-actions' },
             h('button', {
               type: 'button',
               className: 'sr-ghost-btn',
@@ -5412,7 +5446,7 @@
               style: { display: 'none' },
               onChange: chooseRestoreFile,
             })),
-          h('span', { className: 'sr-field-hint' }, t('settings.backupHint')),
+          h('span', { className: 'sr-settings-hint' }, t('settings.backupHint')),
           state.exporting ? h('div', { className: 'sr-import-status' },
             h('span', null, t('settings.exporting', { index: state.exporting.index, total: state.exporting.total })),
             h('div', { className: 'sr-progress' }, h('span', { style: { width: (state.exporting.percent || 0) + '%' } }))) : null,
@@ -5421,8 +5455,9 @@
               ? t('settings.restoring', { index: state.restoring.index || 0, total: state.restoring.total })
               : t('settings.restoringPreparing')),
             h('div', { className: 'sr-progress' }, h('span', { style: { width: (state.restoring.percent || 0) + '%' } }))) : null),
-        h('p', { className: 'sr-note-line' }, t('settings.localOnly') + ' ' + t('settings.resetHint')),
-        h('p', { className: 'sr-version-line' }, 'DSH Fish Reader v' + PLUGIN_VERSION));
+        h('div', { className: 'sr-settings-about' },
+          h('span', null, 'DSH Fish Reader v' + PLUGIN_VERSION),
+          h('span', null, t('settings.localOnly') + ' ' + t('settings.resetHint'))));
 
       var booksView = h('div', { onDragOver: function (event) { event.preventDefault(); }, onDrop: onDropFiles },
         h('div', { className: 'sr-library-toolbar' },

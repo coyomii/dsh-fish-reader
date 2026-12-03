@@ -123,12 +123,12 @@ Change them in **Library → Settings → Shortcuts**. A custom shortcut must in
 
 ## Settings
 
-The library **Settings** page controls:
+The library **Settings** page is grouped into three cards:
 
-- maximum characters per segment (default 50; reduced automatically in narrow windows);
-- auto-hide delay (default 30 seconds; 0 disables it);
-- whether the next segment trims surrounding whitespace;
-- shortcuts for previous, next, show/hide and search.
+- **Reading & display**: maximum characters per segment (default 50; reduced automatically in narrow windows), auto-hide delay (default 30 seconds; 0 disables it), and whether the next segment trims surrounding whitespace;
+- **Shortcuts**: previous, next, show/hide and search, changeable individually or reset to defaults;
+- **Library backup**: export/import the ZIP with size estimate and progress;
+- the footer shows the plugin version and a local-only note.
 
 ## Data and privacy
 

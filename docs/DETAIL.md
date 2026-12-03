@@ -29,7 +29,7 @@
 - 阅读状态不再用右上角圆点：没有正在阅读时书本为空心，正在阅读时书页用当前品牌色填充（35% 透明），状态和图标合一。
 - 输入框聚焦/有草稿时工具栏三个按钮仍显示，但上一段/下一段禁用；隐藏但非输入模式时点击上一段/下一段才会先 `showReader()` 并让空输入框失焦，再翻页。
 - 不新增行，不改变输入区高度，底部 `activity`/`usage` 状态栏不会上下移动。
-- **宿主限制**：`conversation.input.left` 位于 `.tools` 内，Agent 运行中宿主会把 `.tools` 隐藏并换成 activity，控制区也会一起隐藏；这是当前 slot 的边界。
+- **activity 与工具栏**：`.tools`（含 `conversation.input.left`）只在 `conversation.input.activity` 占位者调用 `onActiveChange(true)` 展开时隐藏（0.2.2-rc.5 自带占用者是实验性语音输入）；正常的 Agent 生成不会触发。已由用户在真实窗口确认：回复生成期间三个按钮保持显示。
 
 **宿主缺口说明**：0.2.2-rc.5 没有专门用于“占位区正文”的 slot；本插件使用 `conversation.input.overlay` 和绝对定位覆盖 composer 卡片。若宿主修改 `.input` 的 padding/高度或 `[data-composer-card]` 结构，这段覆盖定位需要复核。
 
@@ -186,7 +186,7 @@ node --test dsh-fish-reader/test/core.test.mjs
 | --- | --- |
 | 旧版独立一行布局 | 通过；当时 reader 437–459，activity/usage 462–484（该布局已弃用） |
 | 输入框占位覆盖 | **代码已实现，未实测**；不再注册 composer.dock，改为 conversation.input.overlay |
-| 控制区移到 input.left | **代码已实现，未实测**；正常输入时在“完全权限”后显示上一段/下一段/隐藏；无书时三个按钮不渲染；activity 时随 `.tools` 隐藏 |
+| 控制区移到 input.left | 通过（用户实测）；正常输入和**回复生成过程中**都在“完全权限”后显示上一段/下一段/隐藏；无书时三个按钮不渲染；只有宿主 activity 展开（实验性语音输入）时随 `.tools` 隐藏 |
 | 未打开书时收起 | 通过；无 `[data-fish-reader]`，dock 不增加行 |
 | 连续翻页 | 通过；`Alt+,`/`Alt+.` 与按钮均正确 |
 | 窗口宽度变化 | 通过；1000→720→460→980→380→820，页面长度 `[6,44,11,34,17,4]`，拼接后 116/116 字符与原文完全一致，0 漏字、0 重复 |

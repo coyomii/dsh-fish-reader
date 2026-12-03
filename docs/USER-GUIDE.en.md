@@ -135,9 +135,9 @@ That is input mode. The native composer placeholder returns so you can type.
 
 Input mode is intentionally sticky. Use the eye button, `Alt+/`, or open / continue from the library.
 
-### The three toolbar buttons disappear while a reply is generating
+### Do the three toolbar buttons disappear while a reply generates
 
-The host replaces the composer tool row with its activity view. The buttons return when generation finishes.
+No. DSH 0.2.2-rc.5 only collapses the tool row when the host expands its activity panel (currently only the experimental voice input does that); during a normal reply the previous / next / eye buttons stay visible.
 
 ### Import failed
 

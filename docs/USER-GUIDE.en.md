@@ -128,7 +128,7 @@ The library **Settings** page is grouped into three cards:
 - **Reading & display**: maximum characters per segment (default 50; reduced automatically in narrow windows), auto-hide delay (default 30 seconds; 0 disables it), and whether the next segment trims surrounding whitespace;
 - **Shortcuts**: previous, next, show/hide and search, changeable individually or reset to defaults;
 - **Library backup**: export/import the ZIP with size estimate and progress;
-- the footer shows the plugin version and a local-only note.
+- the title bar shows `DSH Fish Reader vX.Y.Z Library`; the settings footer keeps only the local-only note.
 
 ## Data and privacy
 

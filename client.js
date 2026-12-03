@@ -1336,6 +1336,7 @@
     'section.title': 'DSH Fish Reader',
     'section.description': 'A quiet local TXT/EPUB reader tucked into the composer placeholder.',
     'library.title': 'DSH Fish Reader library',
+    'library.headerSuffix': 'Library',
     'library.open': 'Open DSH Fish Reader library',
     'library.short': 'Reader',
     'library.close': 'Close',
@@ -1504,6 +1505,7 @@
     'section.title': 'DSH Fish Reader',
     'section.description': '藏在输入框待输入区的本地 TXT/EPUB 阅读器。',
     'library.title': 'DSH Fish Reader 书库',
+    'library.headerSuffix': '书库',
     'library.open': '打开 DSH Fish Reader 书库',
     'library.short': '阅读',
     'library.close': '关闭',
@@ -3603,6 +3605,7 @@
     .sr-modal-header {
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 12px;
       padding: 14px 16px 12px;
       border-bottom: 1px solid var(--dsw-alias-border-l1);
@@ -3613,15 +3616,22 @@
       font-weight: 600;
       line-height: 22px;
     }
-    .sr-modal-sub {
-      flex: 1 1 auto;
-      min-width: 0;
+    .sr-version-chip {
+      display: inline-block;
+      margin-left: 8px;
+      padding: 1px 7px;
+      border: 1px solid var(--dsw-alias-border-l1);
+      border-radius: 999px;
       color: var(--dsw-alias-label-secondary);
-      font-size: 11px;
-      line-height: 16px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 14px;
+      vertical-align: middle;
+    }
+    .sr-modal-title-suffix {
+      margin-left: 6px;
+      color: var(--dsw-alias-label-secondary);
+      font-weight: 500;
     }
     .sr-close-btn {
       display: inline-flex;
@@ -5349,6 +5359,13 @@
           }, capturing ? t('settings.shortcutCancel') : t('settings.shortcutEdit')));
       }
 
+      function versionedTitle(withSuffix) {
+        return h(Fragment, null,
+          'DSH Fish Reader',
+          h('span', { className: 'sr-version-chip' }, 'v' + PLUGIN_VERSION),
+          withSuffix ? h('span', { className: 'sr-modal-title-suffix' }, t('library.headerSuffix')) : null);
+      }
+
       function settingsRow(name, hint, control) {
         return h('div', { className: 'sr-settings-row', key: name },
           h('div', { className: 'sr-settings-label' },
@@ -5456,7 +5473,6 @@
               : t('settings.restoringPreparing')),
             h('div', { className: 'sr-progress' }, h('span', { style: { width: (state.restoring.percent || 0) + '%' } }))) : null),
         h('div', { className: 'sr-settings-about' },
-          h('span', null, 'DSH Fish Reader v' + PLUGIN_VERSION),
           h('span', null, t('settings.localOnly') + ' ' + t('settings.resetHint'))));
 
       var booksView = h('div', { onDragOver: function (event) { event.preventDefault(); }, onDrop: onDropFiles },
@@ -5603,8 +5619,7 @@
         return h(Fragment, null,
           h('style', null, LIBRARY_CSS),
           h('div', { className: 'sr-settings-page' },
-            h('h2', null, t('section.title')),
-            h('p', null, t('section.description')),
+            h('h2', null, versionedTitle(false)),
             h('div', { className: 'sr-tabs', style: { padding: '0 0 10px' } },
               h('button', { type: 'button', className: 'sr-tab', style: tabStyle, 'data-active': tab === 'books' ? '' : undefined, onClick: function () { switchTab('books'); } }, t('library.tab.books')),
               h('button', { type: 'button', className: 'sr-tab', style: tabStyle, 'data-active': tab === 'settings' ? '' : undefined, onClick: function () { switchTab('settings'); } }, t('library.tab.settings'))),
@@ -5616,8 +5631,7 @@
       return h(Fragment, null,
         h('style', null, LIBRARY_CSS),
         h('div', { className: 'sr-modal-header' },
-          h('h2', { className: 'sr-modal-title' }, t('library.title')),
-          h('span', { className: 'sr-modal-sub' }, state.active ? t('reader.book', { alias: state.active.alias }) : t('section.description')),
+          h('h2', { className: 'sr-modal-title' }, versionedTitle(true)),
           h('button', { type: 'button', className: 'sr-close-btn', 'aria-label': t('library.close'), title: t('library.close'), onClick: function () { store.closeLibrary(); } }, h(CloseIcon))),
         h('div', { className: 'sr-tabs' },
           h('button', { type: 'button', className: 'sr-tab', style: tabStyle, 'data-active': tab === 'books' ? '' : undefined, onClick: function () { switchTab('books'); } }, t('library.tab.books')),

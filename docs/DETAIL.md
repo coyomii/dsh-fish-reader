@@ -112,6 +112,7 @@
 - 书库在“嵌入设置页”形态下也使用同一行组件；那里 `closeLibrary()` 只是把 `libraryOpen` 置为 false，不会改变宿主设置页。
 - **删除撤销**：`deleteBook`/`deleteBooks` 在删除前用 `idbGet` 取回完整记录和进度，`beginUndo()` 在内存里保留 5 秒（`UNDO_WINDOW_MS`）；提示条通过 `flash(text, tone, { actionLabel, action, duration })` 渲染“撤销”按钮，点击后把记录写回 IndexedDB 并恢复书库元数据、进度和 `last`。超过 `UNDO_MAX_CHARS`（8M 字）的批次不保留撤销缓冲，避免长时间占用大字符串。
 - **重复导入识别**：`findDuplicateBook()` 以 `sourceName`（忽略大小写）+ `charCount` + `format` 判定重复；命中的条目在结果弹窗里标记“已存在”并默认跳过，点“仍然添加”才走正常导入。同批次内第二次导入同一文件也会命中。
+- **行内进度条固定长度**：`.sr-book-progress .sr-progress` 使用 `flex: 0 1 220px; width: 220px`，不随行内按钮数量（3 个或 4 个，例如是否显示“关闭阅读”）伸缩；只有窗口窄到放不下时才允许收缩，避免标题区溢出。
 
 ### 自定义快捷键
 

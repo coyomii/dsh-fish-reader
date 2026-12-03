@@ -3403,9 +3403,9 @@
       font-size: 11px;
       line-height: 16px;
     }
-    .sr-book-progress { display: flex; align-items: center; gap: 7px; margin-top: 5px; }
-    .sr-book-progress .sr-progress { flex: 0 0 220px; width: 220px; max-width: 100%; }
-    .sr-book-progress .sr-progress { flex: 1 1 auto; }
+    .sr-book-progress { display: flex; align-items: center; gap: 7px; margin-top: 5px; min-width: 0; }
+    /* Fixed track: 3-button rows and 4-button rows must keep the same bar length. */
+    .sr-book-progress .sr-progress { flex: 0 1 220px; width: 220px; min-width: 0; max-width: 100%; }
     .sr-book-progress > span {
       flex: none;
       min-width: 36px;

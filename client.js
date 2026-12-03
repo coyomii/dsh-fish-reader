@@ -2849,7 +2849,7 @@
       var skipped = 0;
       // The report is the result view: it appears only after every file has
       // been read, while the library's inline progress bar owns the wait.
-      set({ importReport: null, error: null });
+      set({ importReport: null, restoreReport: null, error: null });
       for (var i = 0; i < items.length; i++) {
         var item = items[i];
         set({

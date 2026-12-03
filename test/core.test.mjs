@@ -463,6 +463,41 @@ test('library export and restore round-trip through the store', async () => {
     assert.equal(store2.getSnapshot().active.text, text)
     const progress = JSON.parse(env2.ls.get('dsh-fish-reader/progress'))
     assert.equal(progress[books[0].id].cursor, 2)
+
+    // A second restore of the same backup is idempotent.
+    const again = await store2.prepareRestore({
+      name: 'backup.zip',
+      size: zip.size,
+      arrayBuffer: () => zip.arrayBuffer(),
+    })
+    assert.equal(again.ok, true)
+    assert.equal(again.prepared.plan.counts.add, 0)
+    assert.equal(again.prepared.plan.counts.skip, 1)
+    const appliedAgain = await store2.applyRestore(again.prepared)
+    assert.equal(appliedAgain.added, 0)
+    assert.equal(appliedAgain.skipped, 1)
+    assert.equal(store2.getSnapshot().books.length, 1)
+
+    // Deleting offers an undo notice that restores the book and progress.
+    const bookId = store2.getSnapshot().books[0].id
+    await store2.deleteBook(bookId)
+    assert.equal(store2.getSnapshot().books.length, 0)
+    const undo = store2.getSnapshot().notice
+    assert.equal(typeof undo.action, 'function')
+    await undo.action()
+    assert.equal(store2.getSnapshot().books.length, 1)
+    assert.equal(store2.getSnapshot().books[0].id, bookId)
+    const progressAfterUndo = JSON.parse(env2.ls.get('dsh-fish-reader/progress'))
+    assert.equal(progressAfterUndo[bookId].cursor, 2)
+
+    // A ZIP that is not a reader backup is rejected before writing anything.
+    const notBackup = fs.readFileSync(path.join(fixtures, 'sample.epub'))
+    const bad = await store2.prepareRestore({
+      name: 'not-a-backup.zip',
+      size: notBackup.byteLength,
+      arrayBuffer: async () => notBackup.buffer.slice(notBackup.byteOffset, notBackup.byteOffset + notBackup.byteLength),
+    })
+    assert.equal(bad.ok, false)
   } finally {
     globalThis.window = originalWindow
     globalThis.document = originalDocument

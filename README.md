@@ -36,15 +36,15 @@ git clone https://github.com/coyomii/dsh-fish-reader.git
 
 ```text
 plugin_manager install_bundle
-target: dsh-fish-reader@1.4.0
+target: dsh-fish-reader@1.4.1
 ```
 
-或在支持包名安装的 Plugins 入口填入 `dsh-fish-reader@1.4.0`。
+或在支持包名安装的 Plugins 入口填入 `dsh-fish-reader@1.4.1`。
 
 也可以直接用 DSH CLI：
 
 ```powershell
-dsh plugin --profile desktop add dsh-fish-reader@1.4.0
+dsh plugin --profile desktop add dsh-fish-reader@1.4.1
 ```
 
 `--profile` 按你的实际 profile 名称调整（常见为 `desktop` 或 `web`）。
@@ -65,7 +65,7 @@ plugin_manager install_bundle
 target: <你的路径>\dsh-fish-reader
 ```
 
-安装会修改当前 profile 的 bundle 选择；不会把插件写进工作区以外的源码目录。卸载可用 `remove_bundle`，或 Plugin Manager 中的移除操作。本仓库已在本机 DSH `0.2.2-rc.5` 上验证。
+安装会修改当前 profile 的 bundle 选择；不会把插件写进工作区以外的源码目录。卸载可用 `remove_bundle`，或 Plugin Manager 中的移除操作。兼容 DSH `0.2.2-rc.5`–`0.3.x`；已在 DSH `0.3.0-rc.1` 上加载正常。
 
 ## 使用
 
@@ -131,9 +131,9 @@ target: <你的路径>\dsh-fish-reader
 - **正文只在非输入模式、输入框空且未聚焦时显示**：覆盖的是输入框的待输入文字区，不是真实草稿；一旦聚焦进入输入模式就隐藏，失焦后不会自动恢复，需要眼睛/`Alt+/`/打开书，或在隐藏状态下翻页。这样没有新增行，底部状态栏不会上下移动。
 - **隐藏即回到原生 placeholder**：`Alt+/` 或自动隐藏会让正文和进度消失，工具栏三个按钮保留；眼睛/`Alt+/`/翻页/搜索/打开书可恢复显示。没有 `Hello world` 之类的替代文本设置。
 - **点击正文不再打开搜索**：点击输入区优先进入打字；搜索改用 `Alt+F` 或正文行内的小搜索图标。
-- **输入框占位覆盖依赖 composer 卡片结构**：0.2.2-rc.5 的 `conversation.input.overlay` 位于 `[data-composer-card]` 内；插件把正文绝对定位在 `.input` 的 36px 文本区上，并隐藏 `[data-composer-placeholder]`。若宿主改动该结构，覆盖层位置需要复核。
+- **输入框占位覆盖依赖 composer 卡片结构**：0.3.0-rc.1 的 `conversation.input.overlay` 位于 `[data-composer-card]` 内；插件把正文绝对定位在 `.input` 的 36px 文本区上，并隐藏 `[data-composer-placeholder]`。若宿主改动该结构，覆盖层位置需要复核。
 - **导入失败不会报成功**：只有正文写入 IndexedDB 且书库元数据写入 localStorage 都成功才计数；全部失败时显示错误汇总。TXT 还会用可读性检查拒绝明显二进制或严重误码内容。
-- **生成回复时工具栏按钮仍然显示**：控制按钮注册在 `conversation.input.left`；DSH 0.2.2-rc.5 只在 `conversation.input.activity` 展开（目前只有实验性语音输入会这样）时隐藏整块 `.tools` 行，正常的 Agent 生成不会隐藏。已在真实窗口确认：回复生成过程中上一段/下一段/眼睛三个按钮一直在。
+- **生成回复时工具栏按钮仍然显示**：控制按钮注册在 `conversation.input.left`；DSH 0.3.0-rc.1 只在 `conversation.input.activity` 展开（目前只有实验性语音输入会这样）时隐藏整块 `.tools` 行，正常的 Agent 生成不会隐藏。0.2.2-rc.5 已在真实窗口确认；0.3.0-rc.1 的 slot 与 `.tools` 逻辑已核对，仍需窗口复测。
 - **搜索支持前后查找和正则**：搜索浮层有左右箭头（悬停显示“查找上一个/下一个”），`Enter` 下一个、`Shift+Enter` 上一个；正则模式使用 JavaScript `RegExp` 的 `u` 标志。全文匹配在一次性 worker 中执行，1.5 秒未完成会终止并提示“搜索超时”，复杂/灾难性回溯表达式不会卡住界面。命中后浮层保持打开，可连续查找。
 - **快捷键是渲染端全局 keydown**，不在 DSH 命令/快捷键注册表中。自定义组合必须包含 Alt / Ctrl / Meta，且只在阅读会话开启、焦点不在输入框/可编辑控件时生效；如果与 DSH 已有快捷键冲突，插件会优先处理自己的组合，建议避开宿主常用键。
 - **编码识别是启发式**：带 BOM 的 UTF-8/16/32 是确定性的；无 BOM 的 GB18030 与 Big5 通过常见字评分区分，极短或生僻文本可能误判；导入结果窗口里可以给单个文件改编码并原地重新解码。
@@ -157,4 +157,5 @@ node --test dsh-fish-reader/test/core.test.mjs
 普通用户使用说明见 [docs/USER-GUIDE.md](docs/USER-GUIDE.md)（英文见 [docs/USER-GUIDE.en.md](docs/USER-GUIDE.en.md)）。
 
 详细实现与实测记录见 [docs/DETAIL.md](docs/DETAIL.md)。
+
 

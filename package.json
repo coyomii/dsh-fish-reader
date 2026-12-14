@@ -1,6 +1,6 @@
 {
   "name": "dsh-fish-reader",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "type": "module",
   "description": "DSH Fish Reader: a quiet local TXT/EPUB novel reader in the composer placeholder, with resume, boss key, search, regex and percent jump.",
   "author": "coyomii",
@@ -27,7 +27,7 @@
     "test": "node --test test/core.test.mjs"
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
   },
   "exports": {
     ".": "./index.js",
@@ -49,7 +49,7 @@
       "patch": "./cordis.patch.yml"
     },
     "compatibility": {
-      "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+      "dsh": ">=0.2.2-rc.5 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
     },
     "client": {
       "platform": "web",

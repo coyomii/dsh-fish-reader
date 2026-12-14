@@ -2,9 +2,9 @@
 
 本文记录当前 DSH 版本下的挂载方式、实现边界、桌面端实测量，以及自动化验证结果。支持本地 TXT 与 EPUB。测试环境：
 
-- DeepSeek Harness `0.2.2-rc.5`（Desktop，Windows）
+- DeepSeek Harness `0.3.0-rc.1`（Desktop，Windows）
 - Profile：`desktop`
-- 插件包：`dsh-fish-reader@1.4.0`（显示名 **DSH Fish Reader**；包名、slot id、存储键统一为 fish-reader）
+- 插件包：`dsh-fish-reader@1.4.1`（显示名 **DSH Fish Reader**；包名、slot id、存储键统一为 fish-reader）
 - 安装结果：`application: applied`
 
 ## 1. 阅读区挂载方式（输入框占位覆盖）
@@ -29,9 +29,9 @@
 - 阅读状态不再用右上角圆点：没有正在阅读时书本为空心，正在阅读时书页用当前品牌色填充（35% 透明），状态和图标合一。
 - 输入框聚焦/有草稿时工具栏三个按钮仍显示，但上一段/下一段禁用；隐藏但非输入模式时点击上一段/下一段才会先 `showReader()` 并让空输入框失焦，再翻页。
 - 不新增行，不改变输入区高度，底部 `activity`/`usage` 状态栏不会上下移动。
-- **activity 与工具栏**：`.tools`（含 `conversation.input.left`）只在 `conversation.input.activity` 占位者调用 `onActiveChange(true)` 展开时隐藏（0.2.2-rc.5 自带占用者是实验性语音输入）；正常的 Agent 生成不会触发。已由用户在真实窗口确认：回复生成期间三个按钮保持显示。
+- **activity 与工具栏**：`.tools`（含 `conversation.input.left`）只在 `conversation.input.activity` 占位者调用 `onActiveChange(true)` 展开时隐藏（0.3.0-rc.1 自带占用者仍是实验性语音输入）；正常的 Agent 生成不会触发。0.2.2-rc.5 已由用户在真实窗口确认；0.3.0-rc.1 沿用同一结构，仍需窗口复测。
 
-**宿主缺口说明**：0.2.2-rc.5 没有专门用于“占位区正文”的 slot；本插件使用 `conversation.input.overlay` 和绝对定位覆盖 composer 卡片。若宿主修改 `.input` 的 padding/高度或 `[data-composer-card]` 结构，这段覆盖定位需要复核。
+**宿主缺口说明**：0.3.0-rc.1 没有专门用于“占位区正文”的 slot；本插件使用 `conversation.input.overlay` 和绝对定位覆盖 composer 卡片。若宿主修改 `.input` 的 padding/高度或 `[data-composer-card]` 结构，这段覆盖定位需要复核。
 
 ## 2. 核心逻辑
 
@@ -121,7 +121,7 @@
 - 设置页点“修改”后进入捕获状态；下一次 keydown 用 `event.code` 和修饰键生成规范组合（修饰键固定按 Alt→Ctrl→Meta→Shift 排序）。
 - 必须包含 Alt / Ctrl / Meta 中至少一个（只有 Shift 不算）；`Esc` 取消；重复组合会拒绝并提示；可“恢复默认”。
 - 捕获期间全局阅读快捷键暂停；保存成功后立即生效。自定义组合与 DSH 已有快捷键的冲突由用户自行避开。
-- 设置页底部显示 `DSH Fish Reader vX.Y.Z`；版本号来自 `client.js` 的 `PLUGIN_VERSION`，由 `test/core.test.mjs` 断言与 `package.json` 的 `version` 一致，避免忘记同步。
+- 标题栏显示 `DSH Fish Reader vX.Y.Z 书库`；版本号来自 `client.js` 的 `PLUGIN_VERSION`，由 `test/core.test.mjs` 断言与 `package.json` 的 `version` 一致，避免忘记同步。
 
 ### 存储
 
@@ -260,4 +260,5 @@ dsh-fish-reader/
   test/fixtures/        7 种编码样本 + EPUB 3 样本
   test/make-fixtures.py 样本生成脚本（含 EPUB）
 ```
+
 

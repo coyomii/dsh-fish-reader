@@ -2156,15 +2156,22 @@
       var restored = [];
       for (var i = 0; i < buffer.entries.length; i++) {
         var entry = buffer.entries[i];
+        // The same id may have been re-added (for example by restoring a
+        // backup) while the undo notice was open.  Never overwrite that newer
+        // copy; undo would otherwise silently replace its text and progress.
+        if (books.some(function (book) { return book.id === entry.meta.id; })) continue;
+        var meta = entry.meta;
+        if (books.some(function (book) { return book.alias === meta.alias; })) {
+          meta = Object.assign({}, meta, { alias: core.uniqueAlias(meta.alias, books) });
+        }
         try {
-          await idbPut(entry.record);
+          await idbPut(Object.assign({}, entry.record, { id: meta.id, alias: meta.alias }));
         } catch (error) {
           continue;
         }
-        var exists = books.some(function (book) { return book.id === entry.meta.id; });
-        if (!exists) books.push(entry.meta);
-        if (entry.progress) progressMap[entry.meta.id] = entry.progress;
-        restored.push(entry.meta);
+        books.push(meta);
+        if (entry.progress) progressMap[meta.id] = entry.progress;
+        restored.push(meta);
       }
       if (!restored.length) {
         set({ error: tr('library.restoreFailed') });
@@ -2173,7 +2180,7 @@
       saveLibrary(books);
       writeJson(LS_PROGRESS, progressMap);
       var patch = { books: books, notice: null };
-      if (buffer.lastId && !state.lastBookId) {
+      if (buffer.lastId && !state.lastBookId && restored.some(function (book) { return book.id === buffer.lastId; })) {
         writeJson(LS_LAST, buffer.lastId);
         patch.lastBookId = buffer.lastId;
       }
@@ -4766,7 +4773,11 @@
             style: toolbarButtonStyle,
             title: t('reader.next'),
             'aria-label': t('reader.next'),
-            disabled: !page || page.atEnd || state.inputMode,
+            // Do not disable from the raw page's atEnd: a narrow window can
+            // clip a raw page whose line ends there, while the clipped rest
+            // is still readable.  nextVisible() knows the fitted advance and
+            // shows the end notice itself.
+            disabled: !page || state.inputMode,
             onMouseDown: keepEditor,
             onClick: function () {
               if (state.inputMode) return;
@@ -4794,6 +4805,7 @@
       var book = props.book;
       var active = props.active;
       var selecting = !!props.selecting;
+      var busy = !!props.busy;
       var selected = !!props.selected;
       var onToggle = props.onToggle;
       var t = useT(locale);
@@ -4900,11 +4912,12 @@
               h('button', {
                 type: 'button',
                 className: 'sr-ghost-btn',
+                disabled: busy,
                 onClick: function () { void openFromRow(); },
               }, progress ? t('library.resume') : t('library.openBook')),
-              active ? h('button', { type: 'button', className: 'sr-ghost-btn', onClick: function () { store.closeBook(); } }, t('library.closeBook')) : null,
-              h('button', { type: 'button', className: 'sr-ghost-btn', onClick: startRename }, t('library.rename')),
-              h('button', { type: 'button', className: 'sr-ghost-btn', 'data-danger': '', onClick: function () { if (props.onRequestDelete) props.onRequestDelete(book); } }, t('library.delete')))),
+              active ? h('button', { type: 'button', className: 'sr-ghost-btn', disabled: busy, onClick: function () { store.closeBook(); } }, t('library.closeBook')) : null,
+              h('button', { type: 'button', className: 'sr-ghost-btn', disabled: busy, onClick: startRename }, t('library.rename')),
+              h('button', { type: 'button', className: 'sr-ghost-btn', 'data-danger': '', disabled: busy, onClick: function () { if (props.onRequestDelete) props.onRequestDelete(book); } }, t('library.delete')))),
         h('div', { className: 'sr-book-progress' },
           h('div', { className: 'sr-progress', role: 'progressbar', 'aria-label': t('library.progressLabel'), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': percentValue },
             h('span', { style: { width: percentValue + '%' } })),
@@ -5252,12 +5265,13 @@
       }
 
       function requestDeleteBook(book) {
+        if (backupBusy) return;
         setConfirm({ kind: 'single', ids: [book.id], alias: book.alias });
         setConfirmBusy(false);
       }
 
       function requestDeleteSelected() {
-        if (!selected.length) return;
+        if (!selected.length || backupBusy) return;
         setConfirm({ kind: 'batch', ids: selected.slice() });
         setConfirmBusy(false);
       }
@@ -5535,7 +5549,7 @@
             type: 'button',
             className: 'sr-ghost-btn',
             'data-danger': '',
-            disabled: selected.length === 0,
+            disabled: selected.length === 0 || backupBusy,
             onClick: requestDeleteSelected,
           }, t('library.batchDelete')),
           h('button', { type: 'button', className: 'sr-ghost-btn', onClick: exitSelecting }, t('library.batchCancel'))) : null,
@@ -5560,6 +5574,7 @@
               active: !!(state.active && state.active.id === book.id),
               progress: progressMap[book.id],
               selecting: selecting,
+              busy: backupBusy,
               selected: selected.indexOf(book.id) >= 0,
               onToggle: toggleSelected,
               onRequestDelete: requestDeleteBook,

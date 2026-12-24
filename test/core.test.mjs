@@ -472,6 +472,55 @@ test('search and percent jumps restart segment navigation at the jump target', a
   }
 })
 
+test('undo keeps aliases unique after the same file is imported again', async () => {
+  const originalWindow = globalThis.window
+  const originalDocument = globalThis.document
+  let store
+  try {
+    const text = '第一章 测试\n这是正文。\n'
+    const meta = {
+      id: 'book-1',
+      alias: '书A',
+      sourceName: 'a.txt',
+      encoding: 'UTF-8',
+      encodingKind: 'utf-8',
+      format: 'txt',
+      chapterCount: 0,
+      uncertain: false,
+      charCount: text.length,
+      bytes: 100,
+      importedAt: '2026-12-01T00:00:00.000Z',
+    }
+    const env = createFakeEnv()
+    env.ls.set('dsh-fish-reader/library', JSON.stringify([meta]))
+    env.ls.set('dsh-fish-reader/progress', JSON.stringify({}))
+    env.ls.set('dsh-fish-reader/last', JSON.stringify('book-1'))
+    env.idb._data.set('dsh-fish-reader', new Map([['book-1', { ...meta, text }]]))
+    globalThis.window = env.windowObject
+    globalThis.document = env.document
+
+    store = plugin.__createStore(key => key)
+    await store.init()
+    await store.deleteBook('book-1')
+    const undo = store.getSnapshot().notice.action
+    assert.equal(store.getSnapshot().books.length, 0)
+
+    const imported = await store.importFiles([new File([text], '书A.txt', { type: 'text/plain' })])
+    assert.equal(imported.imported, 1)
+    assert.equal(store.getSnapshot().books[0].alias, '书A')
+
+    await undo()
+    const books = store.getSnapshot().books
+    assert.equal(books.length, 2)
+    assert.equal(new Set(books.map(book => book.alias)).size, 2)
+    assert.ok(books.some(book => book.alias === '书A (2)'))
+  } finally {
+    if (store) store.dispose()
+    globalThis.window = originalWindow
+    globalThis.document = originalDocument
+  }
+})
+
 test('library export and restore round-trip through the store', async () => {
   const originalWindow = globalThis.window
   const originalDocument = globalThis.document

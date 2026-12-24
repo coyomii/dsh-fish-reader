@@ -93,6 +93,7 @@ Press `Alt+F`, or click the search icon at the right of the reading line.
 - Type text and click **Search** to run the first search; use the left / right arrows to find previous / next.
 - `Enter` finds next; `Shift+Enter` finds previous.
 - The search box stays open after a hit and shows the current match, for example `3/17`.
+- After jumping to a match (or by percentage), the toolbar's previous / next segment buttons continue from the new position instead of returning to the pre-search location.
 - Search does not wrap around.
 
 ### Regex search

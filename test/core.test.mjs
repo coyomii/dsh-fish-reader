@@ -401,6 +401,77 @@ function createFakeEnv() {
   }
 }
 
+test('search and percent jumps restart segment navigation at the jump target', async () => {
+  const originalWindow = globalThis.window
+  const originalDocument = globalThis.document
+  let store
+  try {
+    const text = Array.from({ length: 10 }, (_, i) => 'line' + i + ' ' + 'x'.repeat(95)).join('\n')
+    const meta = {
+      id: 'book-1',
+      alias: '书A',
+      sourceName: 'a.txt',
+      encoding: 'UTF-8',
+      encodingKind: 'utf-8',
+      format: 'txt',
+      chapterCount: 0,
+      uncertain: false,
+      charCount: text.length,
+      bytes: 100,
+      importedAt: '2026-12-01T00:00:00.000Z',
+    }
+    const env = createFakeEnv()
+    env.ls.set('dsh-fish-reader/library', JSON.stringify([meta]))
+    env.ls.set('dsh-fish-reader/progress', JSON.stringify({}))
+    env.ls.set('dsh-fish-reader/last', JSON.stringify('book-1'))
+    env.idb._data.set('dsh-fish-reader', new Map([['book-1', { ...meta, text }]]))
+    globalThis.window = env.windowObject
+    globalThis.document = env.document
+
+    store = plugin.__createStore(key => key)
+    await store.init()
+    await store.openBook('book-1')
+    store.updateSettings({ pageSize: 50 })
+    store.nextVisible()
+    store.nextVisible()
+    const beforeSearch = store.getSnapshot().cursor
+    assert.ok(beforeSearch > 0)
+
+    store.openSearch()
+    const found = await store.search('line7', 'next', false)
+    assert.equal(found.ok, true)
+    const index = text.indexOf('line7')
+    assert.equal(store.getSnapshot().cursor, index)
+    assert.deepEqual(store.getSnapshot().history, [])
+
+    store.previous()
+    const expectedPrevious = core.readPage(
+      text,
+      core.previousPageStart(text, index, 50),
+      50,
+      false,
+    ).start
+    assert.equal(store.getSnapshot().cursor, expectedPrevious)
+    assert.notEqual(store.getSnapshot().cursor, beforeSearch)
+
+    store.openSearch()
+    const foundAgain = await store.search('line7', 'next', false)
+    assert.equal(foundAgain.ok, true)
+    assert.equal(store.getSnapshot().cursor, index)
+    store.nextVisible()
+    assert.equal(store.getSnapshot().cursor, core.readPage(text, index, 50, false).rawEnd)
+
+    store.openSearch()
+    const jumped = await store.search('50%', 'next', false)
+    assert.equal(jumped.ok, true)
+    assert.deepEqual(store.getSnapshot().history, [])
+  } finally {
+    if (store) store.dispose()
+    globalThis.window = originalWindow
+    globalThis.document = originalDocument
+  }
+})
+
 test('library export and restore round-trip through the store', async () => {
   const originalWindow = globalThis.window
   const originalDocument = globalThis.document

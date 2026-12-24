@@ -2529,15 +2529,12 @@
       if (!state.active) return { ok: false };
       var target = core.jumpPercent(state.active.text, percentValue, state.settings.pageSize, state.settings.trimNextLine);
       var start = core.readPage(state.active.text, target, state.settings.pageSize, state.settings.trimNextLine).start;
-      var history = state.history.slice();
-      if (percentValue <= 0) history = [];
-      else if (start !== state.cursor) {
-        if (history[history.length - 1] !== state.cursor) history.push(state.cursor);
-        if (history.length > 200) history = history.slice(-200);
-      }
       set({
         cursor: start,
-        history: history,
+        // An absolute jump is a new reading position.  Keeping the old
+        // history would make the next previous() jump back to wherever the
+        // reader was before the jump instead of the segment before this one.
+        history: [],
         hidden: false,
           searchOpen: false,
         highlight: null,
@@ -2619,14 +2616,12 @@
         };
       }
       var target = matches[targetIndex];
-      var history = state.history.slice();
-      if (target.index !== state.cursor) {
-        if (history[history.length - 1] !== state.cursor) history.push(state.cursor);
-        if (history.length > 200) history = history.slice(-200);
-      }
       set({
         cursor: target.index,
-        history: history,
+        // Do not push the pre-search cursor: after jumping to a match, the
+        // previous/next segment controls must walk relative to the match,
+        // not return to an unrelated pre-search page.
+        history: [],
         hidden: false,
         searchOpen: true,
         highlight: {
@@ -3248,7 +3243,13 @@
       clearNoticeTimer();
       clearUndoBuffer();
       listeners.clear();
-      if (databasePromise) databasePromise.then(function (db) { try { db.close(); } catch (error) { /* ignore */ } });
+      if (databasePromise) {
+        var pending = databasePromise;
+        // Let a later store (for example after HMR) open a fresh connection
+        // instead of reusing the one this dispose is about to close.
+        databasePromise = null;
+        pending.then(function (db) { try { db.close(); } catch (error) { /* ignore */ } });
+      }
     }
 
     return {
@@ -5869,5 +5870,3 @@
     },
   });
 })();
-
-

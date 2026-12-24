@@ -1,6 +1,6 @@
 {
   "name": "dsh-fish-reader",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "type": "module",
   "description": "DSH Fish Reader: a quiet local TXT/EPUB novel reader in the composer placeholder, with resume, boss key, search, regex and percent jump.",
   "author": "coyomii",
@@ -62,4 +62,3 @@
     }
   }
 }
-

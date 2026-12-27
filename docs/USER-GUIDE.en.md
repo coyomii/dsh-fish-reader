@@ -151,7 +151,7 @@ Input mode is intentionally sticky. Use the eye button, `Alt+/`, or open / conti
 
 ### Do the three toolbar buttons disappear while a reply generates
 
-No. DSH 0.3.0-rc.1 only collapses the tool row when the host expands its activity panel (currently only the experimental voice input does that); during a normal reply the previous / next / eye buttons stay visible.
+No. DSH 0.4.0-rc.1 only collapses the tool row when the host expands its activity panel (currently only the experimental voice input does that); during a normal reply the previous / next / eye buttons stay visible.
 
 ### Import failed
 
@@ -179,4 +179,4 @@ Open the library and go to **Settings**; the version is shown at the bottom as `
 
 ## Compatibility
 
-Supports DSH `0.2.2-rc.5` through `0.3.x`; loads on `0.3.0-rc.1` Desktop (Windows). Host layout changes may require adapting the overlay position.
+Supports DSH `0.2.2-rc.5` through `0.4.x`; loads on `0.4.0-rc.1` Desktop (Windows). Host layout changes may require adapting the overlay position.

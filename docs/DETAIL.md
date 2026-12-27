@@ -2,9 +2,9 @@
 
 本文记录当前 DSH 版本下的挂载方式、实现边界、桌面端实测量，以及自动化验证结果。支持本地 TXT 与 EPUB。测试环境：
 
-- DeepSeek Harness `0.3.0-rc.1`（Desktop，Windows）
+- DeepSeek Harness `0.4.0-rc.1`（Desktop，Windows）
 - Profile：`desktop`
-- 插件包：`dsh-fish-reader@1.4.2`（显示名 **DSH Fish Reader**；包名、slot id、存储键统一为 fish-reader）
+- 插件包：`dsh-fish-reader@1.4.3`（显示名 **DSH Fish Reader**；包名、slot id、存储键统一为 fish-reader）
 - 安装结果：`application: applied`
 
 ## 1. 阅读区挂载方式（输入框占位覆盖）
@@ -29,9 +29,9 @@
 - 阅读状态不再用右上角圆点：没有正在阅读时书本为空心，正在阅读时书页用当前品牌色填充（35% 透明），状态和图标合一。
 - 输入框聚焦/有草稿时工具栏三个按钮仍显示，但上一段/下一段禁用；隐藏但非输入模式时点击上一段/下一段才会先 `showReader()` 并让空输入框失焦，再翻页。
 - 不新增行，不改变输入区高度，底部 `activity`/`usage` 状态栏不会上下移动。
-- **activity 与工具栏**：`.tools`（含 `conversation.input.left`）只在 `conversation.input.activity` 占位者调用 `onActiveChange(true)` 展开时隐藏（0.3.0-rc.1 自带占用者仍是实验性语音输入）；正常的 Agent 生成不会触发。0.2.2-rc.5 已由用户在真实窗口确认；0.3.0-rc.1 沿用同一结构，仍需窗口复测。
+- **activity 与工具栏**：`.tools`（含 `conversation.input.left`）只在 `conversation.input.activity` 占位者调用 `onActiveChange(true)` 展开时隐藏（0.4.0-rc.1 自带占用者仍是实验性语音输入）；正常的 Agent 生成不会触发。0.2.2-rc.5 已由用户在真实窗口确认；0.4.0-rc.1 沿用同一结构，仍需窗口复测。
 
-**宿主缺口说明**：0.3.0-rc.1 没有专门用于“占位区正文”的 slot；本插件使用 `conversation.input.overlay` 和绝对定位覆盖 composer 卡片。若宿主修改 `.input` 的 padding/高度或 `[data-composer-card]` 结构，这段覆盖定位需要复核。
+**宿主缺口说明**：0.4.0-rc.1 没有专门用于“占位区正文”的 slot；本插件使用 `conversation.input.overlay` 和绝对定位覆盖 composer 卡片。若宿主修改 `.input` 的 padding/高度或 `[data-composer-card]` 结构，这段覆盖定位需要复核。
 
 ## 2. 核心逻辑
 

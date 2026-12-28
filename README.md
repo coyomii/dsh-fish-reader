@@ -36,15 +36,15 @@ git clone https://github.com/coyomii/dsh-fish-reader.git
 
 ```text
 plugin_manager install_bundle
-target: dsh-fish-reader@1.5.0
+target: dsh-fish-reader@1.5.1
 ```
 
-或在支持包名安装的 Plugins 入口填入 `dsh-fish-reader@1.5.0`。
+或在支持包名安装的 Plugins 入口填入 `dsh-fish-reader@1.5.1`。
 
 也可以直接用 DSH CLI：
 
 ```powershell
-dsh plugin --profile desktop add dsh-fish-reader@1.5.0
+dsh plugin --profile desktop add dsh-fish-reader@1.5.1
 ```
 
 `--profile` 按你的实际 profile 名称调整（常见为 `desktop` 或 `web`）。
@@ -69,7 +69,7 @@ target: <你的路径>\dsh-fish-reader
 
 ## 使用
 
-在 DSH 0.4.0 起，同一个设置页也会显示在 **插件 → DSH Fish Reader → 设置**；它与 **设置 → DSH Fish Reader** 共用同一份本地设置。
+在 DSH 0.4.0 起，设置页显示在 **插件 → DSH Fish Reader → 设置**；书库里的设置页仍然保留，两处共用同一份本地设置。
 
 1. 点击左侧栏底部的 **书本图标**（在“Remote”旁边），打开 **DSH Fish Reader 书库**。
 2. 点 **批量导入 TXT / EPUB**，可一次选择多本，也可以把多个文件拖进书库。TXT 会自动识别并用分块流式方式读取：

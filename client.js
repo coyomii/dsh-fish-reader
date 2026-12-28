@@ -16,7 +16,7 @@
   var MODULE_ID = 'dsh-fish-reader';
   var NS = 'fish-reader';
   // Kept in sync with package.json by test/core.test.mjs.
-  var PLUGIN_VERSION = '1.5.0';
+  var PLUGIN_VERSION = '1.5.1';
   var DB_NAME = 'dsh-fish-reader';
   var LS_SETTINGS = 'dsh-fish-reader/settings';
   var LS_LIBRARY = 'dsh-fish-reader/library';
@@ -5873,16 +5873,6 @@
               order: 70,
               inject: injectFace,
             }, components.LibraryOverlay);
-          });
-
-          ctx.slots.inject('settings.section', function () {
-            return ctx.slots.register({
-              name: 'settings.section',
-              id: 'fish-reader',
-              order: 30,
-              label: function () { return t('section.label'); },
-              inject: injectFace,
-            }, components.SettingsSection);
           });
 
           ctx.slots.inject('plugins.bundle.config', function () {

@@ -660,3 +660,31 @@ test('backup manifest validates and restore plans resolve conflicts', () => {
   assert.equal(added.counts.add, 1)
   assert.equal(added.plans[0].alias, 'A (2)')
 })
+
+test('registers the settings page in the Plugin Manager too', () => {
+  const entries = new Map()
+  const locale = { bind: () => (key) => key, register: () => () => {} }
+  plugin.apply({
+    locale,
+    effect() {},
+    slots: {
+      inject(name, fn) {
+        if (['plugins.bundle.config', 'plugins.row.config', 'settings.section'].includes(name)) fn()
+      },
+      register(config, component) {
+        entries.set(config.name, { config, component })
+      },
+    },
+  })
+  const bundle = entries.get('plugins.bundle.config')
+  const row = entries.get('plugins.row.config')
+  assert.equal(bundle.config.key, 'dsh-fish-reader')
+  assert.equal(row.config.key, 'dsh-fish-reader#fish-reader')
+  assert.equal(typeof bundle.component, 'function')
+  assert.equal(bundle.component, row.component)
+  const face = bundle.config.inject()
+  assert.equal(face.locale, locale)
+  assert.equal(typeof face.store.getSnapshot, 'function')
+  assert.equal(bundle.component({ ...face, view: 'summary' }), 'section.description')
+  assert.equal(entries.get('settings.section').config.id, 'fish-reader')
+})

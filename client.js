@@ -16,7 +16,7 @@
   var MODULE_ID = 'dsh-fish-reader';
   var NS = 'fish-reader';
   // Kept in sync with package.json by test/core.test.mjs.
-  var PLUGIN_VERSION = '1.4.3';
+  var PLUGIN_VERSION = '1.5.0';
   var DB_NAME = 'dsh-fish-reader';
   var LS_SETTINGS = 'dsh-fish-reader/settings';
   var LS_LIBRARY = 'dsh-fish-reader/library';
@@ -5831,6 +5831,14 @@
             return { store: store, locale: ctx.locale };
           }
 
+          // The Plugins page renders a bundle's own settings page through these
+          // keyed slots. The row form gets `view: 'summary'` first; only the
+          // page view renders the real settings UI.
+          function ManagerSettings(props) {
+            if (props && props.view === 'summary') return t('section.description');
+            return h(components.SettingsSection, props);
+          }
+
           ctx.slots.inject('conversation.input.overlay', function () {
             return ctx.slots.register({
               name: 'conversation.input.overlay',
@@ -5875,6 +5883,22 @@
               label: function () { return t('section.label'); },
               inject: injectFace,
             }, components.SettingsSection);
+          });
+
+          ctx.slots.inject('plugins.bundle.config', function () {
+            return ctx.slots.register({
+              name: 'plugins.bundle.config',
+              key: 'dsh-fish-reader',
+              inject: injectFace,
+            }, ManagerSettings);
+          });
+
+          ctx.slots.inject('plugins.row.config', function () {
+            return ctx.slots.register({
+              name: 'plugins.row.config',
+              key: 'dsh-fish-reader#fish-reader',
+              inject: injectFace,
+            }, ManagerSettings);
           });
         },
 

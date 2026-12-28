@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH Fish Reader",
-    "description": "A quiet local TXT/EPUB reader tucked into the composer placeholder, with resume, boss key, search, regex and percent jump.",
+    "description": "A quiet local TXT/EPUB reader tucked into the composer placeholder, with resume, boss key, search, regex and percent jump. The same settings page is also available in Plugin Manager.",
     "detail": "docs/USER-GUIDE.en.md"
   }
 }
